@@ -34,6 +34,11 @@ policy-apply FILE="policies/listing-1.yaml":
 status:
     @bash -c 'source ../../lib/common.sh; source ../../lib/config.sh; source ../../lib/prereqs.sh; source ../../lib/provider.sh; source ../../lib/policy.sh; source ../../lib/status.sh; config_load .; ctx="$(provider_context)" || exit 1; kc="$(provider_kubeconfig)" || exit 1; if [ -n "$kc" ]; then export KUBECONFIG="$kc"; fi; status_print "$ctx"' status
 
+# Run one scenario (busy-copies, cache-vs-load or broken-policy) and print its report.
+# Exit 0 only when every required check passed; capability findings never change it
+run SCENARIO="":
+    @bash -c 'source ../../lib/common.sh; source ../../lib/config.sh; source ../../lib/prereqs.sh; source ../../lib/provider.sh; source ../../lib/scenario_run.sh; scn_check_name "$1"; config_load .; ctx="$(provider_context)" || exit 1; kc="$(provider_kubeconfig)" || exit 1; if [ -n "$kc" ]; then export KUBECONFIG="$kc"; fi; exec bash "scenarios/$1.sh" "$ctx"' run "{{SCENARIO}}"
+
 # Print a policy file's spec.rules as the article shows it (run policy-check on the file first)
 listing FILE="policies/listing-1.yaml":
     @../../scripts/print-listing.sh "{{FILE}}"

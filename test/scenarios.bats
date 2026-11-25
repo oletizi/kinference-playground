@@ -1,0 +1,261 @@
+load scenario_helpers
+
+# The scenario scripts (demos/routing-policy/scenarios) and lib/scenario_run.sh.
+# Every assertion stands on its own line and uses a failing helper (see
+# test/helpers.bash): under bash 3.2 a mid-test [[ ]] cannot fail a test.
+
+SCRIPTS="$REPO_ROOT/demos/routing-policy/scenarios"
+POLICY_RES=inferencepolicies.kinference.buoyant.io
+POOL_RES=inferencepools.kinference.buoyant.io
+LISTING_PARSE="annotate --local -f policies/listing-1.yaml -o json kinference-playground-parse-"
+POOL_OBJECTS=inferencepools.kinference.buoyant.io,inferenceworkersets.kinference.buoyant.io,inferenceproviders.kinference.buoyant.io,referencegrants.gateway.networking.k8s.io
+GW=127.0.0.1:18080/v1/chat/completions
+
+# demo: a scratch demo directory (config.local.env for the existing
+# provider, the real pins.env and policies, the kinfctl stub), and Listing 1
+# read from it as policy sensitive-local with spec {"rules":[{"name":"r"}]}.
+demo() {
+  DEMO="$WORK/demo"
+  mkdir -p "$DEMO/.state/bin"
+  ln -s "$REPO_ROOT/demos/routing-policy/policies" "$DEMO/policies"
+  ln -s "$REPO_ROOT/demos/routing-policy/pins.env" "$DEMO/pins.env"
+  printf 'PROVIDER=existing\nKUBE_CONTEXT=ctx-a\nGATEWAY_LOCAL_PORT=18080\nNAMESPACE=kpg\n' > "$DEMO/config.local.env"
+  printf '#!/usr/bin/env bash\nexec "%s" "$@"\n' "$REPO_ROOT/test/stubs/kinfctl" > "$DEMO/.state/bin/kinfctl"
+  chmod +x "$DEMO/.state/bin/kinfctl"
+  mkdir -p "$STUB_FIXTURES/kinfctl"
+  reply kubectl "$LISTING_PARSE" '{"kind":"InferencePolicy","metadata":{"name":"sensitive-local"},"spec":{"rules":[{"name":"r"}]}}'
+}
+
+# in_effect <name> <rule-name> [generation observed]: the pool's policyRef
+# names <name>, whose spec is {"rules":[{"name":"<rule-name>"}]}, Accepted at
+# <observed> for <generation> (default 1 and 1) and referenced by the pool.
+in_effect() {
+  reply kubectl "get $POOL_RES inference-pool -n kpg -o json" "$(jq -n --arg n "$1" \
+    '{spec: {policyRef: {group: "kinference.buoyant.io", kind: "InferencePolicy", name: $n}}}')"
+  reply kubectl "get $POLICY_RES $1 -n kpg --ignore-not-found -o json" "$(jq -n --arg n "$1" --arg r "$2" \
+    --argjson g "${3:-1}" --argjson o "${4:-1}" '{metadata: {name: $n, generation: $g}, spec: {rules: [{name: $r}]},
+      status: {referencedBy: ["inference-pool"], conditions: [{type: "Accepted", status: "True", observedGeneration: $o}]}}')"
+}
+
+# scenario <name>: run the scenario script against the stubs, with every
+# wait cut to one read.
+scenario() {
+  run env PATH="$REPO_ROOT/test/stubs/scenario:/usr/bin:/bin" INSTALL_DEMO_DIR="$DEMO" \
+    SCN_IDLE_TIMEOUT=0 SCN_BUSY_SETTLE_TIMEOUT=0 SCN_BELOW_SETTLE_TIMEOUT=0 SCN_PROVIDER_LOG_SECONDS=0 \
+    bash "$SCRIPTS/$1.sh" ctx-a
+}
+
+# lib <shell>: run with lib/scenario_run.sh and what it builds on loaded.
+lib() {
+  run env PATH="$REPO_ROOT/test/stubs/scenario:/usr/bin:/bin" bash -c \
+    "source '$REPO_ROOT/lib/common.sh'; source '$REPO_ROOT/lib/policy.sh'; source '$REPO_ROOT/lib/scenario.sh'; source '$REPO_ROOT/lib/findings.sh'; source '$REPO_ROOT/lib/scenario_run.sh'; NAMESPACE=kpg; KINFERENCE_VERSION=9.9.9; $1"
+}
+
+# kinfctl_says <file> <status> <output>: kinfctl check against the pool.
+kinfctl_says() {
+  reply kinfctl "check -n kpg --pool kpg/inference-pool $DEMO/.state/pool-objects.yaml $1" "$3"
+  reply_rc kinfctl "check -n kpg --pool kpg/inference-pool $DEMO/.state/pool-objects.yaml $1" "$2"
+}
+
+UNKNOWN=policies/mistakes/unknown-model.yaml
+MISSING=policies/mistakes/missing-local-backend.yaml
+W_LINE='W   spec.rules[0].route.consider[0].models.names[0]: UnknownModel: no destination declares it'
+E_LINE='E   spec.rules[0].route.exclude[0].drop.queuedPrompts: DropTermWrongClass: pin backend.type to Local'
+
+@test "a scenario stops when another policy is in effect, naming it and just policy-apply" {
+  demo
+  in_effect some-other-policy r
+  scenario busy-copies
+  assert_status 1
+  assert_output_has "In effect now: some-other-policy"
+  assert_output_has "just policy-apply"
+  assert_output_has "policy sensitive-local with spec sha256"
+  refute_log "port-forward"
+}
+
+@test "a scenario stops when Listing 1's name is in effect with a different spec" {
+  demo
+  in_effect sensitive-local changed-rule
+  scenario cache-vs-load
+  assert_status 1
+  assert_output_has "In effect now: sensitive-local (spec sha256"
+  assert_output_has "attached=yes, adopted=yes"
+  assert_output_has "just policy-apply"
+  refute_log "port-forward"
+}
+
+@test "a scenario stops when Listing 1 is attached but Kinference has not adopted this version" {
+  demo
+  in_effect sensitive-local r 2 1
+  scenario broken-policy
+  assert_status 1
+  assert_output_has "adopted=no"
+  assert_output_has "just policy-apply"
+  refute_log "^kinfctl"
+}
+
+@test "broken-policy: both mistakes rejected with kinfctl's own lines: pass, printed verbatim, exit 0" {
+  demo
+  in_effect sensitive-local r
+  kinfctl_says "$UNKNOWN" 1 "$W_LINE"
+  kinfctl_says "$MISSING" 1 "$E_LINE"
+  scenario broken-policy
+  assert_status 0
+  assert_output_has "attached=yes adopted=yes"
+  assert_output_has "$W_LINE"
+  assert_output_has "$E_LINE"
+  assert_output_has "required check: broken-policy: kinfctl check rejects $UNKNOWN: pass"
+  assert_output_has "required check: broken-policy: kinfctl check rejects $MISSING: pass"
+  assert_output_has "Kinference 0.1.0-alpha.8. The model servers are simulators: every timing here is simulated"
+}
+
+@test "broken-policy: kinfctl accepting a mistake fails the check and the scenario exits 1" {
+  demo
+  in_effect sensitive-local r
+  kinfctl_says "$UNKNOWN" 1 "$W_LINE"
+  kinfctl_says "$MISSING" 0 "$MISSING: kpg/missing-local-backend: ok"
+  reply kubectl "annotate --local -f $MISSING -o json kinference-playground-parse-" \
+    '{"kind":"InferencePolicy","metadata":{"name":"missing-local-backend"}}'
+  reply kinfctl "check -n kpg --pool kpg/inference-pool $DEMO/.state/pool-objects.yaml -o json $MISSING" \
+    '{"ok":true,"policies":[{"policy":"kpg/missing-local-backend"}]}'
+  scenario broken-policy
+  assert_status 1
+  assert_output_has "[fail] $MISSING: expected kinfctl to reject it; kinfctl found nothing to fix: it accepted a broken policy"
+  assert_output_has "required check: broken-policy: kinfctl check rejects $MISSING: fail"
+}
+
+@test "broken-policy: a file kinfctl could not check, or findings with no E/W line, is inconclusive, never a pass" {
+  demo
+  in_effect sensitive-local r
+  kinfctl_says "$UNKNOWN" 2 "Error: unknown flag"
+  kinfctl_says "$MISSING" 1 "something went wrong"
+  scenario broken-policy
+  assert_status 1
+  assert_output_has "required check: broken-policy: kinfctl check rejects $UNKNOWN: inconclusive"
+  assert_output_has "kinfctl could not check the input (exit 2)"
+  assert_output_has "required check: broken-policy: kinfctl check rejects $MISSING: inconclusive"
+  assert_output_has "printed no E or W finding line"
+}
+
+# idle_cluster: both copies idle, Kinference's means 0, the gateway answers
+# 200 naming pod <pod> (none: no x-inference-pod header).
+idle_cluster() {
+  answer GET 127.0.0.1:41001/metrics 'vllm:num_requests_running{model_name="sim-model"} 0
+vllm:num_requests_waiting{model_name="sim-model"} 0'
+  answer GET 127.0.0.1:41002/metrics 'vllm:num_requests_running{model_name="sim-model"} 0
+vllm:num_requests_waiting{model_name="sim-model"} 0'
+  answer GET 127.0.0.1:49001/metrics "kinference_worker_queued_prompts_mean30s{model=\"sim-model\",worker=\"$IP_A:8000\"} 0
+kinference_worker_queued_prompts_mean30s{model=\"sim-model\",worker=\"$IP_B:8000\"} 0"
+  if [ "$1" = none ]; then
+    answer_headers POST "$GW" "HTTP/1.1 200 OK"
+  else
+    answer_headers POST "$GW" "HTTP/1.1 200 OK" "x-inference-pod: $1" "x-inference-namespace: kpg"
+  fi
+}
+
+@test "busy-copies: with no evidence of step 1's copy, step 2 is not run and is inconclusive; the scenario exits 1" {
+  demo
+  in_effect sensitive-local r
+  idle_cluster none
+  scenario busy-copies
+  assert_status 1
+  assert_output_has "[inconclusive] step 2: not run: step 1 has no evidence of which copy served it"
+  assert_output_has "required check: busy-copies step 2: the copy step 1 used is busy, the request goes to the other copy: inconclusive"
+  assert_all_dead
+}
+
+@test "busy-copies: step 2 loads the copy step 1 used; queue signals that never settle make steps 2 and 3 inconclusive" {
+  demo
+  in_effect sensitive-local r
+  idle_cluster "$POD_B"
+  scenario busy-copies
+  assert_status 1
+  assert_eq "busy-copy-b-1" "$(grep -o 'busy-copy-[ab]-[0-9]*' "$STUB_CALL_LOG" | head -n 1)"
+  assert_output_has "[pass] step 1: expected a local copy (copy-a or copy-b); got copy-b (HTTP 200)"
+  assert_output_has "[inconclusive] step 2: expected copy-a (the copy step 1 did not use); got copy-b"
+  assert_output_has "copy-b above 2 before=timeout"
+  assert_output_has "the preconditions did not hold"
+  assert_output_has "provider stand-in log for"
+  assert_output_has "required check: busy-copies step 3: both copies busy, the request is refused naming the rule and the provider stand-in receives nothing: inconclusive"
+  assert_output_has "[pass] step 4"
+  assert_all_dead
+}
+
+# assert_all_dead: no port-forward or held request outlived the scenario.
+assert_all_dead() {
+  all_dead "$STUB_PF_PIDS" || return 1
+  if [ -s "$STUB_HOLD_PIDS" ]; then all_dead "$STUB_HOLD_PIDS" || return 1; fi
+}
+
+@test "summary: a not-demonstrated finding leaves the exit code 0 when every required check passed" {
+  lib "scn_required one pass; scn_required two pass; scn_finding 'cache steered the choice' not-demonstrated; scn_summary"
+  assert_status 0
+  assert_output_has "required check: one: pass"
+  assert_output_has "capability finding: cache steered the choice: not-demonstrated"
+  assert_output_has "result: all 2 required check(s) passed"
+}
+
+@test "summary: an inconclusive required check is not a pass: exit 1" {
+  lib "scn_required one pass; scn_required two inconclusive; scn_finding f demonstrated; scn_summary"
+  assert_status 1
+  assert_output_has "required check: two: inconclusive"
+  assert_output_has "result: 1 of 2 required check(s) did not pass"
+}
+
+@test "summary: a failed required check is exit 1; with none recorded it refuses" {
+  lib "scn_required one fail; scn_summary"
+  assert_status 1
+  assert_output_has "required check: one: fail"
+  lib "scn_summary"
+  assert_status 1
+  assert_output_has "no required check was recorded"
+}
+
+@test "scn_verdict: any precondition that did not settle or verify makes the step inconclusive, whatever happened" {
+  lib "scn_verdict copy-b '$(cat "$TRACES/send-copy-b.json")' 'a=settled' 'warm=verified'"
+  assert_eq pass "$output"
+  lib "scn_verdict copy-b '$(cat "$TRACES/send-copy-b.json")' 'a=settled' 'warm=unverified'"
+  assert_eq inconclusive "$output"
+  lib "scn_verdict copy-b '$(cat "$TRACES/send-copy-b.json")' 'a above 2 before=settled' 'a above 2 after=changed'"
+  assert_eq inconclusive "$output"
+  lib "scn_verdict copy-a '$(cat "$TRACES/send-copy-b.json")' 'idle=timeout'"
+  assert_eq inconclusive "$output"
+}
+
+@test "scn_provider_verdict: present fails, uncovered never passes" {
+  lib "scn_provider_verdict pass absent; scn_provider_verdict pass present; scn_provider_verdict pass uncovered; scn_provider_verdict inconclusive present; scn_provider_verdict fail uncovered"
+  assert_eq "$(printf 'pass\nfail\ninconclusive\nfail\nfail')" "$output"
+}
+
+@test "scn_rejection_verdict: pass only on 1 with an E or W line" {
+  lib "scn_rejection_verdict 1 '$E_LINE'; scn_rejection_verdict 1 '$W_LINE'; scn_rejection_verdict 1 'no findings'; scn_rejection_verdict 0 '$E_LINE'; scn_rejection_verdict 2 '$E_LINE'; scn_rejection_verdict 3 x"
+  assert_eq "$(printf 'pass\npass\ninconclusive\nfail\ninconclusive\ninconclusive')" "$output"
+}
+
+@test "scn_served_copy: a copy only for a 200 the evidence attributes" {
+  lib "for t in copy-a copy-b provider refused unknown; do scn_served_copy \"\$(cat '$TRACES'/send-\$t.json)\"; done"
+  assert_eq "$(printf 'copy-a\ncopy-b\nunknown\nunknown\nunknown')" "$output"
+}
+
+@test "scn_step puts the verdict in front of the report line; scn_why offers no reason when preconditions failed" {
+  lib "scn_step fail 2 copy-a '$(cat "$TRACES/send-copy-b.json")' 'copy-b was busy' policy-reading"
+  assert_eq "[fail] step 2: expected copy-a; got copy-b (HTTP 200); per the policy: copy-b was busy" "$output"
+  lib "scn_why 'copy-b was busy' 'b=settled' 'a=changed'"
+  assert_output_has "the preconditions did not hold"
+  assert_output_lacks "copy-b was busy"
+}
+
+@test "an unknown scenario name lists the three scenarios" {
+  lib "scn_check_name no-such"
+  assert_status 1
+  assert_output_has "unknown scenario 'no-such'; the scenarios are: busy-copies cache-vs-load broken-policy"
+  lib "scn_check_name busy-copies && scn_check_name cache-vs-load && scn_check_name broken-policy && echo ok"
+  assert_eq ok "$output"
+}
+
+@test "just run with an unknown scenario lists the three before reading any config" {
+  command -v just > /dev/null || skip "just is not installed"
+  run just --justfile "$REPO_ROOT/demos/routing-policy/Justfile" --working-directory "$REPO_ROOT/demos/routing-policy" run no-such
+  assert_status 1
+  assert_output_has "unknown scenario 'no-such'; the scenarios are: busy-copies cache-vs-load broken-policy"
+}
