@@ -43,7 +43,7 @@ run SCENARIO="":
 listing FILE="policies/listing-1.yaml":
     @../../scripts/print-listing.sh "{{FILE}}"
 
-# Delete everything install recorded, and nothing else
+# Delete everything install and policy-apply recorded, and nothing else
 uninstall:
     @bash -c 'source ../../lib/common.sh; source ../../lib/config.sh; source ../../lib/prereqs.sh; source ../../lib/provider.sh; source ../../lib/install.sh; config_load .; ctx="$(provider_context)" || exit 1; kc="$(provider_kubeconfig)" || exit 1; if [ -n "$kc" ]; then export KUBECONFIG="$kc"; fi; uninstall_all "$ctx"'
 

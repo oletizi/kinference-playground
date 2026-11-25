@@ -5,11 +5,14 @@
 # Input (jq -s): every object in the namespace, each with "_res" set to its
 #   resource type as kubectl api-resources -o name prints it.
 # Args: $ns (the namespace), $managed (the managed-by label value),
-#   $rels (array of the Helm release names recorded in $ns).
+#   $rels (array of the Helm release names recorded in $ns),
+#   $recorded (array of every entry in the ownership record).
 # Output: "<resource>/<name>" for each object that is not allowed.
 #
 # Allowed (the exception list):
-#   1. objects labelled app.kubernetes.io/managed-by=$managed
+#   1. objects labelled app.kubernetes.io/managed-by=$managed, and objects
+#      recorded by name as "<resource>/$ns/<name>" (policy-apply records the
+#      reader's policy this way; the policy file carries no label)
 #   2. objects Kubernetes creates in every namespace: the ServiceAccount
 #      "default" and the ConfigMap "kube-root-ca.crt"
 #   3. Events (events, events.events.k8s.io): records Kubernetes writes about
@@ -28,6 +31,8 @@
 #      annotations or owner. No other Lease is allowed.
 
 def labelled: (.metadata.labels // {})["app.kubernetes.io/managed-by"] == $managed;
+
+def recorded: "\(._res)/\($ns)/\(.metadata.name)" as $e | any($recorded[]; . == $e);
 
 def automatic:
   (._res == "serviceaccounts" and .metadata.name == "default")
@@ -59,7 +64,7 @@ def grow($items):
   | if ($next | length) == ($ok | length) then $ok else ($next | grow($items)) end;
 
 . as $items
-| ([$items[] | select(labelled or automatic or helm_owned or gateway_leader) | .metadata.uid] | unique | grow($items)) as $ok
+| ([$items[] | select(labelled or recorded or automatic or helm_owned or gateway_leader) | .metadata.uid] | unique | grow($items)) as $ok
 | $items[]
 | select(is_ok($ok) | not)
 | "\(._res)/\(.metadata.name)"

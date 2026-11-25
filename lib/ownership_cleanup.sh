@@ -42,10 +42,13 @@
 # before it gives up. A late refusal stops cleanup there (exit non-zero,
 # record kept). Recorded items already gone are skipped.
 
-# _own_ns_refusals <ctx> <ns> <release-names-json>: print one refusal line per
-# object in <ns> the playground may not delete.
+# _own_ns_refusals <ctx> <ns> <release-names-json> <entries>: print one refusal
+# line per object in <ns> the playground may not delete. <entries> is the
+# ownership record, one entry per line.
 _own_ns_refusals() {
-  local ctx="$1" ns="$2" rels="$3" types res json items="" found r
+  local ctx="$1" ns="$2" rels="$3" entries="$4" types res json items="" found r recorded
+  recorded="$(printf '%s\n' "$entries" | jq -R . | jq -sc 'map(select(. != ""))')" ||
+    die "cannot read the ownership record entries"
   types="$(kubectl --context "$ctx" api-resources --namespaced --verbs=list -o name)" ||
     die "cannot list namespaced resource types (context $ctx)"
   [ -n "$types" ] || die "kubectl api-resources returned no namespaced resource types (context $ctx)"
@@ -58,7 +61,7 @@ _own_ns_refusals() {
     items+="$(jq -c --arg r "$res" '.items[] | . + {_res: $r}' <<<"$json")"$'\n'
   done <<<"$types"
   found="$(jq -rs --arg ns "$ns" --arg managed "$OWN_MANAGED_BY" --argjson rels "$rels" \
-    -f "$_OWN_LIB/ownership_namespace.jq" <<<"$items")" ||
+    --argjson recorded "$recorded" -f "$_OWN_LIB/ownership_namespace.jq" <<<"$items")" ||
     die "cannot evaluate the objects in namespace $ns"
   while read -r r; do
     if [ -n "$r" ]; then printf 'namespace/%s: holds %s, which the playground did not create\n' "$ns" "$r"; fi
@@ -238,7 +241,7 @@ own_cleanup() {
 
   for ns in ${namespaces[@]+"${namespaces[@]}"}; do
     nsrels="$(_own_ns_releases "$ns" ${releases[@]+"${releases[@]}"})" || exit 1
-    refusals+="$(_own_ns_refusals "$ctx" "$ns" "$nsrels")" || exit 1
+    refusals+="$(_own_ns_refusals "$ctx" "$ns" "$nsrels" "$rec")" || exit 1
     refusals+=$'\n'
   done
   for name in ${check_crds[@]+"${check_crds[@]}"}; do
@@ -276,7 +279,7 @@ own_cleanup() {
   done
   for ns in ${namespaces[@]+"${namespaces[@]}"}; do
     nsrels="$(_own_ns_releases "$ns" ${releases[@]+"${releases[@]}"})" || exit 1
-    refusals="$(_own_late_refusals _own_ns_refusals "$ctx" "$ns" "$nsrels")" || exit 1
+    refusals="$(_own_late_refusals _own_ns_refusals "$ctx" "$ns" "$nsrels" "$rec")" || exit 1
     _own_refuse "found just before deleting namespace $ns; cleanup stopped there and the record is kept. Move or remove those objects, then run cleanup again" "$refusals"
     kubectl --context "$ctx" delete namespace "$ns" --ignore-not-found --wait=true ||
       die "cannot delete namespace $ns (context $ctx)"

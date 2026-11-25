@@ -443,11 +443,12 @@ result: all 2 required check(s) passed (findings are reported, never scored)
 ## 9. Clean up
 
 ```bash
-just demo routing-policy uninstall     # deletes everything install recorded, and nothing else
+just demo routing-policy uninstall     # deletes everything the playground recorded, and nothing else
 just demo routing-policy cluster-down  # deletes the playground VM (existing: deletes nothing)
 ```
 
-`uninstall` deletes only what `install` recorded in a ConfigMap in `NAMESPACE`. Before
+`uninstall` deletes only what `install` and `policy-apply` recorded in a ConfigMap in
+`NAMESPACE`, including the policies you applied. Before
 deleting anything it lists everything in the recorded namespaces and every custom
 resource of the recorded CRDs. If it finds anything it did not record, it refuses,
 deletes nothing and lists each refusal. That protects a cluster that is not as dedicated

@@ -226,6 +226,31 @@ load ownership_cleanup_helpers
   refute_log 'uninstall|delete crd'
 }
 
+# policy-apply records the reader's policy by name; the file carries no
+# managed-by label, so the namespace check must accept it from the record.
+@test "cleanup accepts an unlabelled object in a recorded namespace that is recorded by name" {
+  record namespace/kpg "$IPOL/kpg/sensitive-local"
+  empty_namespace kpg
+  reply kubectl "api-resources --namespaced --verbs=list -o name" "$(printf '%s\n' "${TYPES[@]}" "$IPOL")"
+  objects kpg "$IPOL" '[{"metadata":{"name":"sensitive-local","uid":"pol1"}}]'
+  crd_present "$IPOL" '[{"metadata":{"name":"sensitive-local","namespace":"kpg"}}]'
+  own 'own_cleanup ctx-a'
+  assert_status 0 || return 1
+  assert_log "delete $IPOL sensitive-local -n kpg" || return 1
+  assert_log 'delete namespace kpg'
+}
+
+@test "cleanup refuses an unlabelled object whose name is recorded only in another namespace" {
+  record namespace/kpg "$IPOL/kpg-other/sensitive-local"
+  empty_namespace kpg
+  reply kubectl "api-resources --namespaced --verbs=list -o name" "$(printf '%s\n' "${TYPES[@]}" "$IPOL")"
+  objects kpg "$IPOL" '[{"metadata":{"name":"sensitive-local","uid":"pol1"}}]'
+  own 'own_cleanup ctx-a'
+  assert_status 1 || return 1
+  assert_output_has "holds $IPOL/sensitive-local" || return 1
+  refute_log 'delete|uninstall'
+}
+
 @test "cleanup with no record deletes nothing and succeeds" {
   own 'own_cleanup ctx-a'
   [ "$status" -eq 0 ]
