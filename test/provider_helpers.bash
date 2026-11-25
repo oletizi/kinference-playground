@@ -76,6 +76,7 @@ prov() {
 
 # libvirt_domain <title>: virsh reports a running domain VM with that title.
 libvirt_domain() {
+  virsh_vols default
   reply virsh "list --all --name" "$VM"
   reply virsh "domstate $VM" "running"
   reply virsh "desc --title $VM" "$1"
@@ -83,8 +84,22 @@ libvirt_domain() {
 
 # libvirt_new_vm: no domain yet; after virt-install the VM gets IP and k3s.
 libvirt_new_vm() {
+  virsh_vols default
   reply virsh "domifaddr $VM --source lease" "$DOMIFADDR"
   reply guest "sudo cat /etc/rancher/k3s/k3s.yaml" "$K3S_KUBECONFIG"
+}
+
+# virsh_vols <pool> <volume>...: vol-list answers as virsh does (a table of
+# Name and Path); vol-list --name fails, as it does in virsh 12, which has no
+# such option.
+virsh_vols() {
+  local pool="$1" v body
+  shift
+  body=$' Name   Path\n------------------------------------------'
+  for v in "$@"; do body+=$'\n'" $v   /var/lib/libvirt/images/$v"; done
+  reply virsh "vol-list --pool $pool" "$body"$'\n'
+  reply virsh "vol-list --pool $pool --name" "error: command 'vol-list' doesn't support option --name"
+  reply_rc virsh "vol-list --pool $pool --name" 1
 }
 
 # vol_calls: the logged volume calls, one per line, without the ssh prefix.

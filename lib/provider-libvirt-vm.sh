@@ -62,11 +62,22 @@ _lv_vol_record() {
   done
 }
 
+# _lv_vol_list <pool>: print the names of the pool's volumes, one per line.
+# virsh vol-list has no --name option (virsh 12 rejects it), so this reads its
+# table: the first column of every row after the dashed rule. The VM's volume
+# names hold no spaces (VM_NAME is a hostname label).
+_lv_vol_list() {
+  local out
+  out="$(_virsh vol-list --pool "$1")" || die "virsh vol-list --pool $1 failed on $(_lv_where)"
+  grep -q '^-\{3,\}$' <<<"$out" || die "cannot read virsh vol-list --pool $1 on $(_lv_where): no table rule in its output"
+  awk 'rule && NF { print $1 } /^-+$/ { rule = 1 }' <<<"$out"
+}
+
 # _lv_delete_volumes <pool> [recorded-only]: delete the VM's disk and seed
 # volumes that exist (with recorded-only, only those this checkout recorded).
 _lv_delete_volumes() {
   local pool="$1" only="${2:-}" vols v
-  vols="$(_virsh vol-list --pool "$pool" --name)" || die "virsh vol-list --pool $pool failed on $(_lv_where)"
+  vols="$(_lv_vol_list "$pool")" || exit 1
   for v in $(_lv_vol_names); do
     grep -Fxq -- "$v" <<<"$vols" || continue
     if [ "$only" = recorded-only ] && ! _lv_vol_recorded "$pool" "$v"; then continue; fi
@@ -78,7 +89,7 @@ _lv_delete_volumes() {
 # names that this checkout did not create.
 _lv_check_volumes() {
   local pool="$1" vols v foreign=()
-  vols="$(_virsh vol-list --pool "$pool" --name)" || die "virsh vol-list --pool $pool failed on $(_lv_where)"
+  vols="$(_lv_vol_list "$pool")" || exit 1
   for v in $(_lv_vol_names); do
     if grep -Fxq -- "$v" <<<"$vols" && ! _lv_vol_recorded "$pool" "$v"; then foreign+=("$v"); fi
   done

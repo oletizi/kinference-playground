@@ -88,7 +88,7 @@ vol-create-as default $VM-seed.iso 0 --format raw" "$(vol_calls | head -n 4)"
 @test "libvirt create: same-name volumes the playground did not create stop up, nothing deleted" {
   cfg libvirt
   libvirt_new_vm
-  reply virsh "vol-list --pool default --name" "$VM.qcow2"
+  virsh_vols default "$VM.qcow2"
   prov provider_up
   assert_status 1
   assert_output_has "$VM.qcow2"
@@ -100,7 +100,7 @@ vol-create-as default $VM-seed.iso 0 --format raw" "$(vol_calls | head -n 4)"
 @test "libvirt create: volumes recorded by this checkout are replaced" {
   cfg libvirt
   libvirt_new_vm
-  reply virsh "vol-list --pool default --name" "$VM.qcow2"$'\n'"$VM-seed.iso"
+  virsh_vols default "$VM.qcow2" "$VM-seed.iso"
   mkdir -p "$DEMO/.state"
   printf 'local\tdefault\t%s\nlocal\tdefault\t%s\n' "$VM.qcow2" "$VM-seed.iso" > "$DEMO/.state/libvirt-volumes"
   prov provider_up
@@ -110,9 +110,19 @@ vol-create-as default $VM-seed.iso 0 --format raw" "$(vol_calls | head -n 4)"
   assert_log "vol-create-as default $VM.qcow2 40G"
 }
 
+@test "libvirt create: a volume list with only other volumes creates both volumes" {
+  cfg libvirt
+  libvirt_new_vm
+  virsh_vols default "other-vm.qcow2" "$VM.qcow2.bak"
+  prov provider_up
+  assert_status 0
+  assert_log "vol-create-as default $VM.qcow2 40G"
+  refute_log 'vol-delete'
+}
+
 @test "libvirt down with no domain deletes only the volumes this checkout recorded" {
   cfg libvirt
-  reply virsh "vol-list --pool default --name" "$VM.qcow2"$'\n'"$VM-seed.iso"
+  virsh_vols default "$VM.qcow2" "$VM-seed.iso"
   mkdir -p "$DEMO/.state"
   printf 'local\tdefault\t%s\n' "$VM.qcow2" > "$DEMO/.state/libvirt-volumes"
   prov provider_down
