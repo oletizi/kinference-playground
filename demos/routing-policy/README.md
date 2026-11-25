@@ -2,96 +2,456 @@
 
 > **This is a teaching demo, not a deployment blueprint.** It takes deliberate shortcuts
 > to keep the mechanics legible, and the model servers are simulated. Do not run this
-> configuration in a real environment. Timings are simulated, and nothing here is a
-> performance figure.
+> configuration in a real environment. [PRODUCTION-NOTES.md](PRODUCTION-NOTES.md) lists
+> each shortcut and what a real deployment does instead.
+>
+> **Timings are simulated.** The model servers are simulators (llm-d-inference-sim), so
+> nothing here is a performance figure.
 
-This demo gives you one working example of Kinference routing policy: a Kubernetes
-cluster with simulated model servers (llm-d-inference-sim), Kinference, an example
-policy, a policy check, and canned test load that prints the policy's effects.
+Kinference is an inference control plane for Kubernetes and vLLM. A platform owner
+writes an `InferencePolicy` that says how requests are handled: which tenant's requests
+may go where, which model servers to skip when they are busy, what to do when nothing is
+left. This demo gives you one working example you can read, edit, check and exercise:
 
-This page is a stub. Setup, policies and scenarios are added in later changes.
+- a Kubernetes cluster (a VM on your machine, or a cluster you provide) with simulated
+  model servers, Kinference, and a stand-in for an external model provider;
+- the example policy, [`policies/listing-1.yaml`](policies/listing-1.yaml);
+- `kinfctl`, Kinference's own policy checker, run before the policy is applied;
+- three canned scenarios that send test load and print what the policy did.
 
-## The cluster
+It is the companion to an article about Kinference routing policy. You do not need the
+article to use it, but the article explains what Listing 1 is for.
+
+All commands below run from the repository root with `just demo routing-policy <target>`.
+To list the targets: `just demo routing-policy default`.
+
+## Pinned versions
+
+The playground was verified with these versions. They are pinned in
+[`pins.env`](pins.env), and a different version may behave differently.
+
+| Component | Version |
+|-----------|---------|
+| Kinference (charts, image, kinfctl) | 0.1.0-alpha.8 |
+| Gateway chart (gateway, gateway-crds) | 0.1.0-alpha.7 |
+| Gateway API | 1.5.1 (standard install) |
+| kinfctl | 0.1.0-alpha.8 (downloaded and checked against a pinned sha256) |
+| Simulator image | llm-d-inference-sim v1.2.0, pinned by digest |
+| k3s (lima and libvirt) | v1.37.2+k3s1 |
+| VM image (lima and libvirt) | Ubuntu 24.04 LTS server cloud image, release 20261017 |
+
+## 1. Prerequisites
+
+Pick one way to get a cluster. `PROVIDER` in your config says which.
+
+| `PROVIDER` | Where it runs | You need |
+|------------|---------------|----------|
+| `lima` | a VM on a macOS arm64 laptop | [Lima](https://lima-vm.io/) (`limactl`) |
+| `libvirt` | a VM on Linux (amd64 or arm64), on this machine or on a remote libvirt host over SSH | `virsh`, `virt-install`, `qemu-img`, `cloud-localds` and `/dev/kvm` (on the remote host when you use one) |
+| `existing` | a cluster you already have | a dedicated, disposable cluster |
+
+For every provider you also need `just`, `kubectl`, `helm` (version 3 or 4), `jq` and
+`curl`. `python3` and `bats` are needed only to run the playground's own test suite
+(`just test`). `just demo routing-policy prereqs` checks the tools for your provider.
+
+`kinfctl` is downloaded by `prereqs` into `.state/bin`, from a pinned Kinference release
+and checked against a pinned sha256. Releases exist only for darwin-arm64, linux-amd64
+and linux-arm64, so Intel Macs are not supported.
+
+**libvirt on a remote host.** Set `LIBVIRT_HOST=user@host` with key-based SSH login. The
+tools and `/dev/kvm` must be on that host, and its `osinfo-db` must be new enough for
+`--os-variant ubuntu24.04` (check with `osinfo-query os short-id=ubuntu24.04` on the host).
+
+**existing.** The cluster must be dedicated to this demo and disposable, with no other
+Kinference, gateway or Gateway API installation. `install` checks first, lists every
+conflict it finds and stops without changing anything. It never adopts or deletes
+anything it did not record. A cluster started with k3s v1.37 must be started with
+`--disable=gateway-api-crd`: k3s bundles Gateway API CRDs, and preflight reports them
+as conflicts otherwise.
+
+## 2. Configure
 
 ```bash
-just demo routing-policy config        # create config.local.env, then edit it
-just demo routing-policy cluster-up    # create (or reuse) the cluster
-just demo routing-policy cluster-down  # delete the playground VM
+just demo routing-policy config        # creates config.local.env from the example, then prints it
 ```
 
-`PROVIDER` in `config.local.env` says where the cluster comes from:
+Edit `demos/routing-policy/config.local.env`. It is git-ignored, and it is the only
+source of values: environment variables with the same names are ignored. The file is
+sourced as shell, so quote values that contain spaces. Anything left as `CHANGE_ME`
+must be set.
 
-- **lima**: a VM on your laptop. The VM runs the Ubuntu 24.04 image pinned in
-  `pins.env` (Lima checks its sha256) and k3s at the pinned version, without Traefik
-  or the service load balancer. Lima forwards only the Kubernetes API server, to a
-  free local port from 16443 up.
-- **libvirt**: the same VM, managed with libvirt on this machine (`LIBVIRT_HOST`
-  empty) or on an SSH host (`LIBVIRT_HOST=user@host`, key-based login). On a remote
-  host every libvirt command runs over ssh, and the guest image is cached in
-  `~/.cache/kinference-playground/images` there. The VM's address is on that host's
-  libvirt network, which your machine cannot reach, so `cluster-up` opens an SSH
-  port-forward, `127.0.0.1:<port>` here to the VM's port 6443 through
-  `LIBVIRT_HOST`. It runs in the background with its port in `.state/api-port`
-  and its SSH control socket at `/tmp/kpg-<id>.sock` (the path is in
-  `.state/api-tunnel.path`; set `PROVIDER_SOCKET_DIR` to use another short
-  directory). Run `cluster-up` again to restore it, after a reboot for example;
-  `cluster-down` closes it. The VM's disk and cloud-init volumes are named
-  `<VM_NAME>.qcow2` and `<VM_NAME>-seed.iso` in the host's storage pool; if
-  volumes of those names exist that this checkout did not create, `cluster-up`
-  stops and leaves them alone. The host's libvirt needs to know the OS variant
-  `ubuntu24.04` (check with `osinfo-query os short-id=ubuntu24.04`).
-- **existing**: a cluster you already have, dedicated to this demo and disposable.
-  The playground uses the context `KUBE_CONTEXT` from your kubeconfig and never
-  creates or deletes the cluster; `cluster-down` deletes nothing.
+- `PROVIDER`: `lima`, `libvirt` or `existing`. With `existing`, set `KUBE_CONTEXT` to the
+  context of the dedicated cluster (`kubectl config get-contexts` lists yours).
+- `VM_NAME`, `VM_CPUS`, `VM_MEMORY`, `VM_DISK`: the VM for lima and libvirt. `VM_MEMORY`
+  and `VM_DISK` are written `<n>GiB`, for example `8GiB`. `VM_NAME` is a hostname label:
+  lowercase letters, digits and `-`.
+- `LIBVIRT_HOST`: empty for libvirt on this machine, or `user@host`.
+- `GATEWAY_LOCAL_PORT`: the local port the scenarios forward the gateway to (default 8080).
+- `NAMESPACE`: the namespace the demo installs into, up to 54 characters. A second
+  namespace, `<NAMESPACE>-provider`, holds the provider stand-in. Neither may exist
+  before the first `install`.
 
-For lima and libvirt, the kubeconfig is written only to `.state/kubeconfig`, with
-the context `kinference-playground`; your `~/.kube/config` is not touched:
+```bash
+just demo routing-policy prereqs       # checks tools, installs kinfctl to .state/bin
+```
+
+## 3. Create the cluster
+
+```bash
+just demo routing-policy cluster-up
+```
+
+For `lima` and `libvirt` this creates (or reuses) a VM running k3s at the pinned version,
+without Traefik or the service load balancer. The kubeconfig is written only to
+`.state/kubeconfig`, with the context `kinference-playground`; your `~/.kube/config` is
+not touched:
 
 ```bash
 KUBECONFIG=.state/kubeconfig kubectl --context kinference-playground get nodes
 ```
 
-The VM is marked as the playground's (a Lima template param, or the libvirt domain
-title `kinference-playground`). If a VM named `VM_NAME` exists without that marker,
-`cluster-up` and `cluster-down` stop and leave it alone; choose another `VM_NAME`.
-Running `cluster-up` on the playground's running VM reuses it.
+- **lima** forwards only the Kubernetes API server, to a free local port from 16443 up.
+- **libvirt** on a remote host cannot be reached from your machine directly, so
+  `cluster-up` opens an SSH port-forward from `127.0.0.1:<port>` to the VM's port 6443.
+  It runs in the background; its port is in `.state/api-port`. Run `cluster-up` again
+  to restore it (after a reboot, for example). `cluster-down` closes it. The VM's disk
+  and cloud-init volumes are named `<VM_NAME>.qcow2` and `<VM_NAME>-seed.iso`; if
+  volumes with those names exist that this checkout did not create, `cluster-up` stops and
+  leaves them alone.
+- **existing** creates nothing: it uses the context `KUBE_CONTEXT`.
 
-## The policy
+The VM is marked as the playground's. If a VM named `VM_NAME` exists without that
+marker, `cluster-up` and `cluster-down` stop and leave it alone; choose another
+`VM_NAME`. Running `cluster-up` on the playground's own running VM reuses it.
 
-The example policy is [`policies/listing-1.yaml`](policies/listing-1.yaml): requests from
-the `research` tenant (the `x-tenant` header, which the client sets; it is not
-authentication) are served only by the local simulator copies, never the provider
-stand-in, and a copy with more than two queued prompts is skipped.
+## 4. Install
 
 ```bash
-just demo routing-policy policy-check   # kinfctl check, alone and against the installed pool
-just demo routing-policy policy-apply   # check, apply, attach to the pool, wait until in effect
-just demo routing-policy status         # what is installed and which policy is in effect
-just demo routing-policy listing        # the policy's rules, as the article prints them
+just demo routing-policy install
 ```
 
-Each command takes another policy file as an argument, for example
-`just demo routing-policy policy-check policies/mistakes/unknown-model.yaml`. The files in
-`policies/mistakes/` are deliberately wrong; each says what is wrong in its first lines,
-and `policy-check` shows what `kinfctl` reports about it. `policy-check` prints
-`kinfctl`'s own output and fails if `kinfctl` did not actually check an
-`InferencePolicy` from the file. Its second half reads the pool from the cluster, so it
-needs `install` first; without an installed demo only the check of the policy alone runs.
-`policy-check` exits with one of four codes, the highest of its two checks:
+`install` first checks that nothing it would create already exists, then installs, in
+order: the Gateway API CRDs (checked against a pinned sha256), the gateway and Kinference
+Helm charts, a gateway Service that stays inside the cluster, two simulated local model
+servers (`copy-a` and `copy-b`), the provider stand-in (a third simulator that plays an
+external provider, in `<NAMESPACE>-provider`), and the Kinference pool that groups them.
+It waits until each is ready and records every object it creates, so `uninstall`
+deletes exactly those. Running it again changes nothing.
 
-- `0`: `kinfctl` found nothing to fix.
-- `1`: `kinfctl` reported findings (`E` or `W` lines): the policy is rejected.
-- `2`: `kinfctl` could not check the input at all, for example a file with no
-  `InferencePolicy`. This is not a verdict on a policy.
-- `3`: the playground's own error, on an `[error]` line: a missing file or `kinfctl`,
-  a pool it could not read (run `install` first), a file `kubectl` cannot read, or
-  `kinfctl` passing without having checked the file's `InferencePolicy`.
+```bash
+just demo routing-policy status        # what is installed, readiness, which policy is in effect
+```
 
-`policy-apply` sets the pool's `spec.policyRef`; running `install` again leaves it set.
+## 5. Read and edit the policy
+
+`policies/listing-1.yaml` is the example policy. In words: requests from the `research`
+tenant (the `x-tenant` header, which the client sets; it is not authentication) are
+served only by the local simulator copies, never the provider stand-in. A copy with more
+than two queued prompts is dropped; of those left, the one with the lowest predicted time
+to first token is chosen; if none is left, the request is rejected rather than sent
+elsewhere. Requests no rule matches are served locally too.
+
+```bash
+just demo routing-policy listing       # the policy's rules, as the article prints them
+```
+
+Open the file and try a change: the queue limit, the tenant, `onEmpty`. Then check and
+apply it (the next two sections). The scenarios in section 8 are written for Listing 1
+as shipped: they refuse to run unless Listing 1's current file is the policy in effect,
+and their explanations describe its rules. Edit a copy to experiment, or restore the
+file and run `policy-apply` before running the scenarios.
+
+## 6. Check the policy
+
+```bash
+just demo routing-policy policy-check
+```
+
+`policy-check` runs `kinfctl check` twice and prints `kinfctl`'s own output: on the
+policy alone, then against the pool installed in your cluster. The second half needs
+`install` first, because `kinfctl` reads the pool's destinations from the cluster;
+without an installed demo only the first half runs. It fails if `kinfctl` did not
+actually check an `InferencePolicy` from the file.
+
+Exit codes (the highest of the two checks):
+
+| Code | Meaning |
+|------|---------|
+| `0` | `kinfctl` found nothing to fix. |
+| `1` | `kinfctl` reported findings (`E` error or `W` warning lines): the policy is rejected. |
+| `2` | `kinfctl` could not check the input at all, for example a file with no `InferencePolicy`. This is not a verdict on a policy. |
+| `3` | The playground's own error, on an `[error]` line: a missing file or `kinfctl`, a pool it could not read (run `install` first), a file `kubectl` cannot read, or `kinfctl` passing without having checked the file's `InferencePolicy`. |
+
+### Break it on purpose
+
+`policies/mistakes/` holds two deliberately wrong policies. Each says what is wrong in
+its first lines. Check them:
+
+```bash
+just demo routing-policy policy-check policies/mistakes/missing-local-backend.yaml
+just demo routing-policy policy-check policies/mistakes/unknown-model.yaml
+```
+
+- `missing-local-backend.yaml`: the `avoid-busy-replicas` exclusion has no
+  `backend: { type: Local }`. `queuedPrompts` exists only for local copies, so `kinfctl`
+  reports an error (`E`, `DropTermWrongClass`).
+- `unknown-model.yaml`: the `consider` entry names a model no destination serves.
+  `kinfctl` can see this only against the pool, so it is flagged only by the second half
+  of `policy-check`, as a warning (`W`, `UnknownModel`). The policy checked alone looks fine.
+
+## 7. Apply the policy
+
+```bash
+just demo routing-policy policy-apply
+```
+
+`policy-apply` checks the file against the pool, applies it, sets the pool's
+`spec.policyRef` to it, and waits until it is in effect. A policy that `kinfctl`
+rejects is not applied. Running `install` again leaves the `policyRef` set. Apply a
+different file with `just demo routing-policy policy-apply path/to/policy.yaml`.
+
 `status` shows the policy the pool's `policyRef` names (or `none`): that reference is
-what decides which policy is in effect. For that policy it reports `attached=yes` when
-the `policyRef` is this `kinference.buoyant.io` `InferencePolicy`, and `adopted=yes`
-when Kinference has accepted the policy's current version for this pool (its
-`Accepted` condition is true for the latest generation and `status.referencedBy` lists
-the pool). A policy is in effect only when both are `yes`. If the policy this checkout
-last applied is a different one, or is no longer in the cluster, `status` says so too.
+the source of truth for which policy is in effect. For that policy it reports:
+
+- `attached=yes` when the pool's `policyRef` is this `kinference.buoyant.io`
+  `InferencePolicy`;
+- `adopted=yes` when Kinference has accepted the policy's current version for this pool
+  (its `Accepted` condition is true for the latest generation and `status.referencedBy`
+  lists the pool).
+
+A policy is in effect only when both are `yes`. If the policy this checkout last
+applied is a different one, or is no longer in the cluster, `status` says so too.
+
+## 8. Run the scenarios
+
+```bash
+just demo routing-policy run busy-copies
+just demo routing-policy run cache-vs-load
+just demo routing-policy run broken-policy
+```
+
+Each scenario port-forwards to the gateway, the simulators, the provider stand-in and
+Kinference's admin port (all on `127.0.0.1`), sends requests as the `research` tenant,
+and prints a report. A line such as `[pass] step 2: expected ...; got ...` is one step.
+
+**How to read a report.**
+
+- Where a request went comes only from its own response (the `x-inference-pod` header,
+  or a 403 refusal naming a rule), never from an expectation or a counter.
+- `per the policy:` marks the policy's reading: why the policy should have sent the
+  request there. `Kinference reported:` marks Kinference's own words, used only when it
+  refused a request and named the rule. Kinference gives no reason for a 200.
+- **Required checks** are the scenario's claims about the policy. Each is `pass`, `fail`
+  or `inconclusive`. `pass`: the evidence matched. `fail`: it did not (for example a
+  request went to the wrong copy, or the provider stand-in received something).
+  `inconclusive`: the scenario could not establish that the conditions held (a queue did
+  not settle, a request's destination could not be read), so it claims nothing either way.
+  A failed or inconclusive step explains itself with `the policy intended:`, not
+  `per the policy:`, because that is not what happened.
+- **Findings** are capability observations, such as "cache steered the choice". They are
+  reported and never scored.
+- **Observations** (step 5 of cache-vs-load) are reported and never scored.
+- The exit code is `0` only when every required check passed, and `1` when any required
+  check failed or was inconclusive. Findings and observations never change it.
+
+Because the model servers are simulators, a "busy" copy is one the scenario holds busy
+by keeping requests open on it, and a "warm" copy is one the scenario sent a long prompt
+to directly. Timings are simulated, and none of this is a performance figure.
+
+### busy-copies
+
+Listing 1's `avoid-busy-replicas` exclusion, step by step. All four steps are required checks.
+
+1. Both copies idle: a research request is served by a local copy.
+2. The copy that served step 1 is made busy (queue above 2): the next request goes to
+   the other copy.
+3. Both copies busy: the request is refused with HTTP 403 naming the rule, and the
+   provider stand-in receives nothing.
+4. The load is removed: requests are served again (two requests).
+
+Sample report (exit 0). Per-request detail is trimmed where marked with `…`; the lines
+shown are unchanged.
+
+```text
+== scenario busy-copies (context kind-kinference-playground, namespace kinference-playground)
+Kinference 0.1.0-alpha.8. The model servers are simulators: every timing here is simulated, not a measurement of real inference.
+policy in effect: sensitive-local (spec sha256 12afb7204702e729ce27b1aadefc8878e0f0dac553ca3adfb19f3040a0d789a4), attached=yes adopted=yes
+Listing 1 (sensitive-local, spec sha256 12afb7204702e729ce27b1aadefc8878e0f0dac553ca3adfb19f3040a0d789a4) is in effect: attached to pool inference-pool and adopted by Kinference
+…
+-- step 1: both copies idle
+  preconditions: copy-a idle=settled, copy-b idle=settled
+[busy-copies.sh] send step-1: request kpg-1795600985-f4e7afa0-step-1, HTTP 200, x-inference-pod 'copy-a-8566b7d85d-9k4lf', destination copy-a
+[pass] step 1: expected a local copy (copy-a or copy-b); got copy-a (HTTP 200); per the policy: neither copy had more than 2 queued prompts, so neither was dropped, and the research rule considers only local copies
+-- step 2: the copy that served step 1 made busy
+…
+[busy-copies.sh] send step-2: request kpg-1795601012-3ef26b80-step-2, HTTP 200, x-inference-pod 'copy-b-75ffdbd799-vv8wd', destination copy-b
+…
+  preconditions: copy-a above 2 before=settled, copy-b at or below 2 before=settled, copy-a above 2 after=settled, copy-b at or below 2 after=settled
+[pass] step 2: expected copy-b (the copy step 1 did not use); got copy-b (HTTP 200); per the policy: copy-a had more than 2 queued prompts, so avoid-busy-replicas dropped it; copy-b did not, so it was the only copy left
+-- step 3: both copies busy
+…
+[busy-copies.sh] send step-3: request kpg-1795601042-f324641c-step-3, HTTP 403, x-inference-pod '', destination none, rule sensitive-workloads-stay-local
+…
+  preconditions: copy-a above 2 before=settled, copy-b above 2 before=settled, copy-a above 2 after=settled, copy-b above 2 after=settled
+  provider stand-in log for kpg-1795601042-f324641c-step-3: absent (absent: it received nothing; uncovered: its log cannot show that)
+[pass] step 3: expected refused (HTTP 403) by rule sensitive-workloads-stay-local, nothing sent to the provider stand-in; got none (HTTP 403, rule sensitive-workloads-stay-local); Kinference reported: every candidate was excluded by rule `sensitive-workloads-stay-local` (per the policy: both copies had more than 2 queued prompts, so no local copy was left and onEmpty is Reject; the research rule never considers the provider stand-in)
+-- step 4: load removed
+…
+  preconditions: copy-a idle=settled, copy-b idle=settled
+[busy-copies.sh] send step-4.1: request kpg-1795601208-eaebea48-step-4.1, HTTP 200, x-inference-pod 'copy-a-8566b7d85d-9k4lf', destination copy-a
+…
+[busy-copies.sh] send step-4.2: request kpg-1795601208-8c4f1106-step-4.2, HTTP 200, x-inference-pod 'copy-a-8566b7d85d-9k4lf', destination copy-a
+…
+== summary (Kinference 0.1.0-alpha.8; timings are simulated)
+required check: busy-copies step 1: both copies idle, a research request is served locally: pass
+required check: busy-copies step 2: the copy step 1 used is busy, the request goes to the other copy: pass
+required check: busy-copies step 3: both copies busy, the request is refused naming the rule and the provider stand-in receives nothing: pass
+required check: busy-copies step 4: load removed, requests are served again: pass
+result: all 4 required check(s) passed (findings are reported, never scored)
+```
+
+### cache-vs-load
+
+Whether a cached prompt prefix moves Kinference's choice, and how the busy rule
+overrides it.
+
+1. Caches reset, `copy-a` warmed directly with a long prompt P, P sent through the
+   gateway. Expected: `copy-a`.
+2. Caches reset, `copy-b` warmed the same way, P sent through the gateway. Expected: `copy-b`.
+   Steps 1 and 2 together decide the finding "cache steered the choice".
+3. The control: a fresh prompt that shares no prefix with P, both copies idle. It shows
+   where a request goes with no cache advantage. Reported, not scored.
+4. `copy-a` warm with P and busy, `copy-b` cold and idle: P goes to `copy-b`. This is
+   the one required check: the busy rule excludes a warm copy.
+5. `copy-a` warm and lightly loaded (below the limit, so both stay eligible), `copy-b`
+   cold and idle: which copy Kinference picks. An observation, not scored.
+
+Sample report (exit 0), trimmed where marked with `…`:
+
+```text
+== scenario cache-vs-load (context kind-kinference-playground, namespace kinference-playground)
+Kinference 0.1.0-alpha.8. The model servers are simulators: every timing here is simulated, not a measurement of real inference.
+policy in effect: sensitive-local (spec sha256 12afb7204702e729ce27b1aadefc8878e0f0dac553ca3adfb19f3040a0d789a4), attached=yes adopted=yes
+Listing 1 (sensitive-local, spec sha256 12afb7204702e729ce27b1aadefc8878e0f0dac553ca3adfb19f3040a0d789a4) is in effect: attached to pool inference-pool and adopted by Kinference
+…
+-- step 1: caches reset, copy-a warmed directly with P, P sent through the gateway
+…
+[cache-vs-load.sh] send step-1: request kpg-1795601244-c63f0a3d-step-1, HTTP 200, x-inference-pod 'copy-a-8566b7d85d-9k4lf', destination copy-a
+  preconditions: copy-a idle=settled, copy-b idle=settled, caches reset=verified, copy-a warm=verified
+[finding-input] step 1: expected copy-a (the warm copy); got copy-a (HTTP 200); per the policy: only copy-a held P's prefix in Kinference's cache index, and both copies were idle and eligible; the policy picks the copy with the lower predicted time to first token
+-- step 2: caches reset, copy-b warmed directly with P, P sent through the gateway
+…
+[cache-vs-load.sh] send step-2: request kpg-1795601278-63a8930d-step-2, HTTP 200, x-inference-pod 'copy-b-75ffdbd799-vv8wd', destination copy-b
+  preconditions: copy-a idle=settled, copy-b idle=settled, caches reset=verified, copy-b warm=verified
+[finding-input] step 2: expected copy-b (the warm copy); got copy-b (HTTP 200); per the policy: only copy-b held P's prefix in Kinference's cache index, and both copies were idle and eligible; the policy picks the copy with the lower predicted time to first token
+…
+evidence: step 1 went to copy-a after the caches were reset and copy-a was warmed directly; step 2 went to copy-b after the caches were reset and copy-b was warmed directly
+…
+-- step 3: the control: a fresh prompt with no cached prefix, both copies idle
+…
+  preconditions: copy-a idle=settled, copy-b idle=settled, caches reset=verified
+[cache-vs-load.sh] send step-3: request kpg-1795601298-4c038db7-step-3, HTTP 200, x-inference-pod 'copy-a-8566b7d85d-9k4lf', destination copy-a
+[control] step 3: expected no particular copy (the control); got copy-a (HTTP 200); per the policy: no copy held any of the prompt's prefix, so this shows where a request goes with no cache advantage
+-- step 4: copy-a warm with P and busy, copy-b cold and idle
+…
+[cache-vs-load.sh] send step-4: request kpg-1795601361-e243ccf1-step-4, HTTP 200, x-inference-pod 'copy-b-75ffdbd799-vv8wd', destination copy-b
+…
+  preconditions: copy-a idle at start=settled, copy-b idle at start=settled, caches reset=verified, copy-a warm=verified, copy-a above 2 before=settled, copy-b idle before=settled, copy-a above 2 after=settled, copy-b at or below 2 after=settled
+[pass] step 4: expected copy-b (the cold, idle copy); got copy-b (HTTP 200); per the policy: copy-a held P's prefix but had more than 2 queued prompts, so avoid-busy-replicas dropped it; copy-b was the only copy left
+…
+-- step 5: copy-a warm with P and lightly loaded, copy-b cold and idle (an observation, not scored)
+…
+[cache-vs-load.sh] send step-5: request kpg-1795601571-440c107b-step-5, HTTP 200, x-inference-pod 'copy-a-8566b7d85d-9k4lf', destination copy-a
+…
+  preconditions: copy-a idle at start=settled, copy-b idle at start=settled, caches reset=verified, copy-a warm=verified, copy-a above 0 before=settled, copy-a at or below 2 before=settled, copy-b idle before=settled, copy-a above 0 after=settled, copy-a at or below 2 after=settled, copy-b at or below 2 after=settled
+[observation] step 5: expected no scored outcome (an observation); got copy-a (HTTP 200); per the policy: both copies were eligible: copy-a held P's prefix with a light queue, copy-b was cold and idle; the policy picks the lower predicted time to first token
+observation: observed: Kinference picked copy-a; the no-cache control (step 3) went to copy-a; reported, not scored
+…
+end: copy-a idle after the light load: settled
+== summary (Kinference 0.1.0-alpha.8; timings are simulated)
+required check: cache-vs-load step 4: the warm copy is busy, P goes to the cold idle copy: pass
+capability finding: cache steered the choice (cache-vs-load steps 1 and 2): demonstrated
+capability finding: step 5: cache against light load (cache-vs-load step 5): observed: Kinference picked copy-a; the no-cache control (step 3) went to copy-a; reported, not scored
+result: all 1 required check(s) passed (findings are reported, never scored)
+```
+
+### broken-policy
+
+Runs `kinfctl check` against each file in `policies/mistakes/`, with the pool as context,
+and prints `kinfctl`'s own diagnostics as it wrote them. The required check for each
+file is that `kinfctl` flags it (`policy-check` exit 1 with `E` or `W` lines). If
+`kinfctl` accepts it, the check fails; if `kinfctl` could not check it, or the
+playground hit an error, the check is inconclusive and says why. This scenario sends no
+requests and opens no port-forwards.
+
+Sample report (exit 0), complete:
+
+```text
+== scenario broken-policy (context kind-kinference-playground, namespace kinference-playground)
+Kinference 0.1.0-alpha.8. The model servers are simulators: every timing here is simulated, not a measurement of real inference.
+policy in effect: sensitive-local (spec sha256 12afb7204702e729ce27b1aadefc8878e0f0dac553ca3adfb19f3040a0d789a4), attached=yes adopted=yes
+Listing 1 (sensitive-local, spec sha256 12afb7204702e729ce27b1aadefc8878e0f0dac553ca3adfb19f3040a0d789a4) is in effect: attached to pool inference-pool and adopted by Kinference
+-- kinfctl check policies/mistakes/unknown-model.yaml, against pool inference-pool (context kind-kinference-playground); kinfctl's output follows unchanged
+policies/mistakes/unknown-model.yaml: kinference-playground/unknown-model
+W   spec.rules[0].route.consider[0].models.names[0]: UnknownModel: rule `sensitive-workloads-stay-local`: no destination of pool kinference-playground/inference-pool declares a model named `example/NoSuchModel-70B`, by name or alias, so nothing matches it. Declared: sim-model. If an engine serves `example/NoSuchModel-70B` without declaring it, add it to that worker set's `spec.models`
+
+1 policy checked, 1 with findings: 0 error(s), 1 warning(s)
+[pass] policies/mistakes/unknown-model.yaml: expected kinfctl to flag it; flagged by kinfctl (exit 1; kinfctl counted 0 error(s), 1 warning(s))
+-- kinfctl check policies/mistakes/missing-local-backend.yaml, against pool inference-pool (context kind-kinference-playground); kinfctl's output follows unchanged
+policies/mistakes/missing-local-backend.yaml: kinference-playground/missing-local-backend
+E   spec.rules[0].route.exclude[0].drop.queuedPrompts: DropTermWrongClass: rule `sensitive-workloads-stay-local` exclusion `avoid-busy-replicas`: `queuedPrompts` exists only for Local candidates, and this exclusion does not pin `backend.type` to Local, so it silently never drops a candidate of the other class. Add `backend: {type: Local}` to say what you mean
+
+1 policy checked, 1 with findings: 1 error(s), 0 warning(s)
+[pass] policies/mistakes/missing-local-backend.yaml: expected kinfctl to flag it; flagged by kinfctl (exit 1; kinfctl counted 1 error(s), 0 warning(s))
+== summary (Kinference 0.1.0-alpha.8; timings are simulated)
+required check: broken-policy: kinfctl check flags policies/mistakes/unknown-model.yaml: pass
+required check: broken-policy: kinfctl check flags policies/mistakes/missing-local-backend.yaml: pass
+result: all 2 required check(s) passed (findings are reported, never scored)
+```
+
+## 9. Clean up
+
+```bash
+just demo routing-policy uninstall     # deletes everything install recorded, and nothing else
+just demo routing-policy cluster-down  # deletes the playground VM (existing: deletes nothing)
+```
+
+`uninstall` deletes only what `install` recorded in a ConfigMap in `NAMESPACE`. Before
+deleting anything it lists everything in the recorded namespaces and every custom
+resource of the recorded CRDs. If it finds anything it did not record, it refuses,
+deletes nothing and lists each refusal. That protects a cluster that is not as dedicated
+as it should be: deleting a namespace deletes everything in it. The record is kept,
+so after you deal with the listed objects you can run `uninstall` again.
+
+## Troubleshooting
+
+- **A scenario was killed with SIGKILL and left `kubectl port-forward` processes
+  running.** Other signals (Ctrl-C, SIGTERM) stop them. Find them with
+  `pgrep -fl 'kubectl.*port-forward'`; the playground's are bound to `127.0.0.1` and
+  forward `svc/...` in the demo's namespaces. Stop them with `kill <pid>` for each, or
+  `pkill -f 'kubectl.*port-forward'` if nothing else of yours is forwarding. A scenario
+  refuses to start when `GATEWAY_LOCAL_PORT` is already in use, and names the port.
+- **`cluster-up`: the saved API port is taken (libvirt).** The port in `.state/api-port`
+  is in use by another program. Free it, or delete `.state/api-port` and run `cluster-up`
+  again to pick a new port.
+- **`cluster-up`: the SSH control socket path is too long (libvirt, macOS).** A Unix
+  socket path is limited to about 104 bytes, and macOS temp directories are long. Set
+  `PROVIDER_SOCKET_DIR` to a shorter directory.
+- **`cluster-up`: timed out waiting for cloud-init.** The VM's first-boot setup did not
+  finish within 600 seconds. The error includes cloud-init's own output. Fix what it
+  names, then `cluster-down` and `cluster-up` again.
+- **`install` lists conflicts.** Something it would create already exists without the
+  playground's record, or another Kinference, gateway or Gateway API install is present.
+  It changed nothing. Remove those objects or use a dedicated cluster. For k3s v1.37,
+  start it with `--disable=gateway-api-crd`.
+- **`uninstall` refuses.** It found objects it did not record in a recorded namespace, or
+  custom resources it could not tie to its record. It deleted nothing and kept the
+  record. Remove or move the listed objects, then run it again.
+- **A scenario stops with "the scenarios need Listing 1 in effect".** The message says
+  what is in effect now. Run `status`, then `policy-apply` with the default file.
+
+## Running the tests
+
+```bash
+just test    # needs bats, jq and python3
+```

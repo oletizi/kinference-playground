@@ -8,6 +8,7 @@ test load that prints the policy's effects.
 
 > **This is a teaching demo, not a deployment blueprint.** It takes deliberate shortcuts
 > to keep the mechanics legible. Do not run this configuration in a real environment.
+> See the demo's [PRODUCTION-NOTES.md](demos/routing-policy/PRODUCTION-NOTES.md).
 
 **Timings are simulated.** The model servers are simulators, so nothing here is a
 performance figure.
@@ -21,10 +22,18 @@ performance figure.
 ## Running a demo
 
 ```bash
-just demos                    # list demos
-just demo routing-policy <target>   # run a demo target
-just test                     # run the test suite (needs bats, jq and python3)
+just demos                              # list demos
+just demo routing-policy config         # run a demo target
+just test                               # run the test suite (needs bats, jq and python3)
 ```
 
-Each demo is self-contained under `demos/<name>/` with its own README. Local settings go
-in `config.local.env` and runtime state in `.state/`; both are git-ignored.
+Each demo is self-contained under `demos/<name>/` with its own README, which takes you
+from prerequisites through the cluster, the policy, the scenarios and cleanup. Local
+settings go in `config.local.env` and runtime state in `.state/`; both are git-ignored.
+
+Platforms: macOS arm64 (with Lima), Linux amd64 or arm64 (with libvirt, local or on a
+remote host over SSH), or any dedicated, disposable Kubernetes cluster you already have.
+Intel Macs are not supported, because `kinfctl` has no release for them.
+
+Versions are pinned in `demos/routing-policy/pins.env`; they are the versions the
+playground was verified with.
