@@ -202,8 +202,10 @@ setup() {
   TYPES=(services)
   reply kubectl "api-resources --namespaced --verbs=list -o name" services
   reply kubectl "get services -n kpg -o json" '{"items":[]}'
+  mkdir -p "$DEMO/.state"; echo sensitive-local > "$DEMO/.state/applied-policy"
   inst 'uninstall_all ctx-a'
   assert_status 0
+  refute_file "$DEMO/.state/applied-policy"
   assert_log 'delete services copy-a -n kpg'
   assert_log 'delete namespace kpg'
   refute_log 'uninstall|delete crd'

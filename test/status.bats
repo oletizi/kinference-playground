@@ -17,11 +17,10 @@ ready() {
     "$(jq -n --arg n "$name" --argjson c "$conds" '{metadata: {name: $n}, status: {conditions: $c}}')"
 }
 
-@test "status prints provider, context, recorded objects, readiness and the policy in effect" {
+@test "status prints provider, context, recorded objects, readiness and the policy the pool references" {
   record namespace/kpg "$POOL_RES/kpg/inference-pool" "$POLICY_RES/kpg/sensitive-local"
   ready "$IWS_RES" copy-a Ready
   ready "$IWS_RES" copy-b Ready
-  ready "$POOL_RES" inference-pool Accepted ResolvedRefs
   applied sensitive-local
   policy_obj sensitive-local 2 2 True
   pool_ref sensitive-local
@@ -34,19 +33,67 @@ ready() {
   assert_output_has "worker set copy-a: Ready=True"
   assert_output_has "worker set copy-b: Ready=True"
   assert_output_has "pool inference-pool: Accepted=True ResolvedRefs=True"
-  assert_output_has "attached=yes"
-  assert_output_has "adopted=yes"
+  assert_output_has "policy (the pool's policyRef): sensitive-local"
+  assert_output_has "  attached=yes"
+  assert_output_has "  adopted=yes"
+  assert_output_lacks "last applied from this checkout"
   no_mutating_calls
 }
 
-@test "status reports missing objects and no applied policy without changing anything" {
+@test "status reports missing objects and no policy without changing anything" {
   pol "status_print ctx-a"
   assert_status 0
   assert_output_has "nothing recorded"
   assert_output_has "worker set copy-a: not found"
   assert_output_has "pool inference-pool: not found"
-  assert_output_has "policy: none applied by the playground"
+  assert_output_has "policy: unknown (pool inference-pool not found)"
   no_mutating_calls
+}
+
+@test "status after uninstall and install with a stale applied-policy hint exits 0 with a not-found line" {
+  record namespace/kpg "$POOL_RES/kpg/inference-pool"
+  applied sensitive-local
+  pool_ref -
+  pol "status_print ctx-a"
+  assert_status 0
+  assert_output_has "policy (the pool's policyRef): none"
+  assert_output_has "last applied from this checkout: sensitive-local (not the policy the pool references)"
+  assert_output_has "  sensitive-local: not found (re-run policy-apply)"
+  no_mutating_calls
+}
+
+@test "status names a policy someone else attached, and the different one this checkout applied" {
+  record namespace/kpg
+  applied sensitive-local
+  policy_obj hand-made 1 1 True
+  policy_obj sensitive-local 1 1 True -
+  pool_ref hand-made
+  pol "status_print ctx-a"
+  assert_status 0
+  assert_output_has "policy (the pool's policyRef): hand-made"
+  assert_output_has "  name=hand-made"
+  assert_output_has "last applied from this checkout: sensitive-local (not the policy the pool references)"
+  assert_output_has "  name=sensitive-local"
+  no_mutating_calls
+}
+
+@test "status names a policyRef attached with no applied-policy hint" {
+  record namespace/kpg
+  policy_obj hand-made 1 1 True
+  pool_ref hand-made
+  pol "status_print ctx-a"
+  assert_status 0
+  assert_output_has "policy (the pool's policyRef): hand-made"
+  assert_output_has "  attached=yes"
+  assert_output_has "  adopted=yes"
+}
+
+@test "status shows a policyRef in another API group as such" {
+  record namespace/kpg
+  pool_ref sensitive-local other.example.io
+  pol "status_print ctx-a"
+  assert_status 0
+  assert_output_has "policy (the pool's policyRef): other.example.io/InferencePolicy/sensitive-local, which is not a kinference.buoyant.io InferencePolicy"
 }
 
 @test "status shows a condition that is not True" {

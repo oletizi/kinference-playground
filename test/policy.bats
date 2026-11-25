@@ -96,26 +96,51 @@ check_passes() {
   assert_output_has "kinfctl not found at $DEMO/.state/bin/kinfctl"
 }
 
-@test "policy_in_effect: attached and adopted" {
-  applied sensitive-local
+@test "a file with two InferencePolicies ends with that reason, not 'no InferencePolicy was checked'" {
+  check_passes
+  reply kubectl "$PARSE_KEY" '{"kind":"InferencePolicy","metadata":{"name":"a"}}
+{"kind":"InferencePolicy","metadata":{"name":"b"}}'
+  pol "policy_check $LISTING"
+  assert_status 1
+  assert_output_has "[error] $LISTING holds 2 InferencePolicy objects; the playground checks and applies one policy per file"
+  assert_output_lacks "no InferencePolicy was checked"
+}
+
+@test "policy_in_effect: by default reports the policy the pool references, attached and adopted" {
   policy_obj sensitive-local 3 3 True
   pool_ref sensitive-local
   pol "policy_in_effect ctx-a"
   assert_status 0
-  assert_eq "$(printf 'name=sensitive-local\nspec_sha256=bbbb\nattached=yes\nadopted=yes')" "$output"
+  assert_eq "$(printf 'name=sensitive-local\nfound=yes\nspec_sha256=bbbb\nattached=yes\nadopted=yes')" "$output"
 }
 
-@test "policy_in_effect: the pool's policyRef names another policy, so attached=no" {
-  applied sensitive-local
-  policy_obj sensitive-local 3 3 True
+@test "policy_in_effect: a named policy the pool's policyRef does not name is attached=no and adopted=no" {
+  policy_obj sensitive-local 3 3 True -
   pool_ref some-other-policy
-  pol "policy_in_effect ctx-a"
+  pol "policy_in_effect ctx-a sensitive-local"
+  assert_status 0
+  assert_output_has "attached=no"
+  assert_output_has "adopted=no"
+}
+
+@test "policy_in_effect: Accepted at the current generation is not adopted unless referencedBy lists the pool" {
+  policy_obj sensitive-local 3 3 True other-pool
+  pool_ref sensitive-local
+  pol "policy_in_effect ctx-a sensitive-local"
+  assert_status 0
+  assert_output_has "attached=yes"
+  assert_output_has "adopted=no"
+}
+
+@test "policy_in_effect: a policyRef in another API group is attached=no" {
+  policy_obj sensitive-local 3 3 True
+  pool_ref sensitive-local other.example.io
+  pol "policy_in_effect ctx-a sensitive-local"
   assert_status 0
   assert_output_has "attached=no"
 }
 
 @test "policy_in_effect: observed generation behind, so adopted=no" {
-  applied sensitive-local
   policy_obj sensitive-local 4 3 True
   pool_ref sensitive-local
   pol "policy_in_effect ctx-a"
@@ -125,23 +150,33 @@ check_passes() {
 }
 
 @test "policy_in_effect: Accepted False, so adopted=no" {
-  applied sensitive-local
   policy_obj sensitive-local 3 3 False
   pool_ref sensitive-local
   pol "policy_in_effect ctx-a"
+  assert_status 0
   assert_output_has "adopted=no"
 }
 
-@test "policy_in_effect without an applied policy says so" {
+@test "policy_in_effect: no name and no policyRef reports none" {
+  pool_ref -
   pol "policy_in_effect ctx-a"
-  assert_status 1
-  assert_output_has "no policy has been applied"
+  assert_status 0
+  assert_eq "$(printf 'name=none\nattached=no\nadopted=no')" "$output"
 }
+
+@test "policy_in_effect: a policy missing from the cluster is found=no, not an error" {
+  pool_ref -
+  pol "policy_in_effect ctx-a sensitive-local"
+  assert_status 0
+  assert_output_has "found=no"
+  assert_output_has "adopted=no"
+}
+
 
 @test "policy_apply checks, applies, records, attaches with its own field manager, and waits" {
   check_passes
   reply kubectl "apply -n kpg -f $LISTING -o name" "inferencepolicy.kinference.buoyant.io/sensitive-local"
-  reply_nth 1 kubectl "get $POLICY_RES sensitive-local -n kpg -o json" \
+  reply_nth 1 kubectl "get $POLICY_RES sensitive-local $POLICY_GET_SUFFIX" \
     '{"metadata":{"generation":1},"spec":{},"status":{}}'
   policy_obj sensitive-local 1 1 True
   pool_ref sensitive-local

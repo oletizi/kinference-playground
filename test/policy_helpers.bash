@@ -40,19 +40,31 @@ checked_json() {
   jq -n --argjson ps "$out" '{ok: true, policies: $ps}'
 }
 
-# policy_obj <name> <generation> <observed> <accepted>: the live InferencePolicy.
+POLICY_GET_SUFFIX="-n kpg --ignore-not-found -o json"
+
+# policy_obj <name> <generation> <observed> <accepted> [referenced-by]: the
+# live InferencePolicy; referenced-by is a comma-separated list of pools
+# (default inference-pool; "-" for none).
 policy_obj() {
-  reply kubectl "get $POLICY_RES $1 -n kpg -o json" "$(jq -n --arg n "$1" --argjson g "$2" \
-    --argjson o "$3" --arg a "$4" '{metadata: {name: $n, generation: $g},
+  local refs="${5:-inference-pool}"
+  [ "$refs" != "-" ] || refs=""
+  reply kubectl "get $POLICY_RES $1 $POLICY_GET_SUFFIX" "$(jq -n --arg n "$1" --argjson g "$2" \
+    --argjson o "$3" --arg a "$4" --arg r "$refs" '{metadata: {name: $n, generation: $g},
       spec: {rules: [{name: "r"}]},
-      status: {state: "InForce", conditions: [{type: "Accepted", status: $a, observedGeneration: $o}]}}')"
+      status: {state: "InForce", referencedBy: ($r | split(",") | map(select(. != ""))),
+        conditions: [{type: "Accepted", status: $a, observedGeneration: $o}]}}')"
 }
 
-# pool_ref <name>: the pool's spec.policyRef names <name>.
+# pool_ref <name> [group] [kind]: the pool's spec.policyRef names <name>
+# ("-" for no policyRef), as read by policy_in_effect and by status.
 pool_ref() {
-  reply kubectl "get $POOL_RES inference-pool -n kpg -o json" "$(jq -n --arg n "$1" '{metadata: {name: "inference-pool"},
-    spec: {policyRef: {group: "kinference.buoyant.io", kind: "InferencePolicy", name: $n}},
+  local body
+  body="$(jq -n --arg n "$1" --arg g "${2:-kinference.buoyant.io}" --arg k "${3:-InferencePolicy}" \
+    '{metadata: {name: "inference-pool"},
+    spec: (if $n == "-" then {} else {policyRef: {group: $g, kind: $k, name: $n}} end),
     status: {conditions: [{type: "Accepted", status: "True"}, {type: "ResolvedRefs", status: "True"}]}}')"
+  reply kubectl "get $POOL_RES inference-pool -n kpg -o json" "$body"
+  reply kubectl "get $POOL_RES inference-pool -n kpg --ignore-not-found -o json" "$body"
 }
 
 # applied <name>: the playground last applied policy <name>.

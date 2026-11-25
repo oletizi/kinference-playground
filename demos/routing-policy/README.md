@@ -75,9 +75,16 @@ Each command takes another policy file as an argument, for example
 `policies/mistakes/` are deliberately wrong; each says what is wrong in its first lines,
 and `policy-check` shows what `kinfctl` reports about it. `policy-check` prints
 `kinfctl`'s own output and fails if `kinfctl` did not actually check an
-`InferencePolicy` from the file.
+`InferencePolicy` from the file. Its second half reads the pool from the cluster, so it
+needs `install` first; without an installed demo only the check of the policy alone runs.
+`kinfctl` exits 1 when it has findings about the policy and 2 when it could not check
+the input at all (for example a file with no `InferencePolicy`).
 
 `policy-apply` sets the pool's `spec.policyRef`; running `install` again leaves it set.
-`status` reports `attached=yes` when the pool's `policyRef` names the policy, and
-`adopted=yes` when Kinference has accepted the policy's current version (its
-`Accepted` condition is true for the latest generation).
+`status` shows the policy the pool's `policyRef` names (or `none`): that reference is
+what decides which policy is in effect. For that policy it reports `attached=yes` when
+the `policyRef` is this `kinference.buoyant.io` `InferencePolicy`, and `adopted=yes`
+when Kinference has accepted the policy's current version for this pool (its
+`Accepted` condition is true for the latest generation and `status.referencedBy` lists
+the pool). A policy is in effect only when both are `yes`. If the policy this checkout
+last applied is a different one, or is no longer in the cluster, `status` says so too.

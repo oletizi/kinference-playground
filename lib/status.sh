@@ -51,11 +51,46 @@ status_print() {
   s="$(_status_conditions "$ctx" "$POLICY_POOL_RES" "$POLICY_POOL" Accepted ResolvedRefs)" || exit 1
   printf 'pool %s: %s\n' "$POLICY_POOL" "$s"
 
-  if [ ! -f "$(_policy_demo_dir)/.state/applied-policy" ]; then
-    echo "policy: none applied by the playground (run: just demo routing-policy policy-apply)"
+  _status_policies "$ctx"
+}
+
+# _status_one_policy <ctx> <name>: policy_in_effect for <name>, indented, or
+# one line saying it is not in the cluster.
+_status_one_policy() {
+  local pie w
+  pie="$(policy_in_effect "$1" "$2")" || exit 1
+  if grep -qx 'found=no' <<<"$pie"; then
+    printf '  %s: not found (re-run policy-apply)\n' "$2"
     return 0
   fi
-  pie="$(policy_in_effect "$ctx")" || exit 1
-  echo "policy:"
   while read -r w; do printf '  %s\n' "$w"; done <<<"$pie"
+}
+
+# _status_policies <ctx>: the policy the pool's spec.policyRef names (what is
+# in effect, if anything), and the one this checkout last applied when that
+# is another policy. .state/applied-policy is only a hint.
+_status_policies() {
+  local ctx="$1" pool raw ref hint="" f
+  pool="$(kubectl --context "$ctx" get "$POLICY_POOL_RES" "$POLICY_POOL" -n "$NAMESPACE" --ignore-not-found -o json)" ||
+    die "cannot read pool $POLICY_POOL in namespace $NAMESPACE (context $ctx)"
+  f="$(_policy_demo_dir)/.state/applied-policy"
+  if [ -f "$f" ]; then hint="$(cat "$f")"; fi
+  if [ -z "$pool" ]; then
+    echo "policy: unknown (pool $POLICY_POOL not found)"
+    return 0
+  fi
+  raw="$(_policy_ref_raw "$pool")" || die "cannot read spec.policyRef of pool $POLICY_POOL"
+  ref="$(_policy_ref_name "$pool")" || die "cannot read spec.policyRef of pool $POLICY_POOL"
+  if [ -z "$raw" ]; then
+    echo "policy (the pool's policyRef): none"
+  elif [ -z "$ref" ]; then
+    echo "policy (the pool's policyRef): $raw, which is not a $POLICY_GROUP InferencePolicy"
+  else
+    echo "policy (the pool's policyRef): $ref"
+    _status_one_policy "$ctx" "$ref"
+  fi
+  if [ -n "$hint" ] && [ "$hint" != "$ref" ]; then
+    echo "last applied from this checkout: $hint (not the policy the pool references)"
+    _status_one_policy "$ctx" "$hint"
+  fi
 }

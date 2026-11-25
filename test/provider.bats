@@ -8,8 +8,10 @@ load provider_helpers
 
 @test "existing: provider_down makes no call at all and says the cluster is left alone" {
   cfg existing
+  mkdir -p "$DEMO/.state"; echo sensitive-local > "$DEMO/.state/applied-policy"
   prov provider_down
   assert_status 0
+  refute_file "$DEMO/.state/applied-policy"
   assert_output_has "left alone"
   assert_output_has "my-ctx"
   refute_log 'delete'

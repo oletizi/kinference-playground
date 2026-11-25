@@ -102,8 +102,12 @@ install_all() {
 }
 
 uninstall_all() {
-  local ctx="${1:-}"
+  local ctx="${1:-}" dir
   [ -n "$ctx" ] || die "usage: uninstall_all <kube-context>"
+  dir="$(_install_demo_dir)" || exit 1
   own_cleanup "$ctx"
+  # The applied policy went with the cluster objects; drop the hint that
+  # names it (.state/applied-policy, see lib/policy.sh).
+  rm -f "$dir/.state/applied-policy"
   log "uninstalled everything the playground recorded (context $ctx)"
 }

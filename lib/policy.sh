@@ -8,30 +8,35 @@
 #                              reference grants are read from that cluster
 #                              and the policy is checked as if attached to
 #                              the pool, so model and backend names are
-#                              checked too. Returns kinfctl's exit status;
-#                              fails with "no InferencePolicy was checked"
-#                              if kinfctl exits 0 without having checked the
-#                              file's InferencePolicy.
+#                              checked too. Returns kinfctl's exit status, so
+#                              a caller can tell them apart:
+#                                0  kinfctl found nothing to fix
+#                                1  kinfctl reported findings (E or W): the
+#                                   policy is rejected
+#                                2  kinfctl could not check the input (a usage
+#                                   error, or no InferencePolicy among the
+#                                   inputs): NOT a rejection of a policy
+#                              It dies (exit 1, with an [error] line) instead
+#                              of returning when it cannot run the check at
+#                              all, or when kinfctl exits 0 without having
+#                              checked the file's InferencePolicy ("no
+#                              InferencePolicy was checked").
 #   policy_apply <ctx> <file>  check the file against the pool, apply it in
 #                              NAMESPACE, record it, attach it to the pool
 #                              (spec.policyRef) and wait until it is in effect
-#   policy_in_effect <ctx>     print name=, spec_sha256=, attached= and
-#                              adopted= for the policy policy_apply last applied
-#
-# attached=yes: the pool's spec.policyRef names the policy.
-# adopted=yes: the policy's Accepted condition is True and its
-# observedGeneration equals metadata.generation, so Kinference has compiled
-# the current spec. The pinned release reports both (Accepted, with the
-# message "N rule(s) compiled; in force on pool(s) ..."); anything else is
-# adopted=no.
+#   policy_in_effect <ctx> [name]  see lib/policy_effect.sh
 #
 # Paths: the demo directory is INSTALL_DEMO_DIR, else the current directory.
-# kinfctl is <demo>/.state/bin/kinfctl (just demo routing-policy prereqs);
-# the last applied policy's name is kept in <demo>/.state/applied-policy.
+# kinfctl is <demo>/.state/bin/kinfctl (just demo routing-policy prereqs).
+# <demo>/.state/applied-policy names the policy this checkout last applied;
+# it is only a hint (the pool's spec.policyRef is what is in effect), and
+# uninstall and cluster-down remove it.
 
 _POLICY_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/ownership.sh
 source "$_POLICY_LIB/ownership.sh"
+# shellcheck source=lib/policy_effect.sh
+source "$_POLICY_LIB/policy_effect.sh"
 
 POLICY_POOL=inference-pool
 POLICY_RES=inferencepolicies.kinference.buoyant.io
@@ -68,13 +73,17 @@ _policy_objects() {
 _policy_id() {
   local objs pols n ns
   if ! objs="$(_policy_objects "$1")"; then
-    printf '%s holds no object kubectl can read\n' "$1" >&2
+    printf 'no InferencePolicy was checked: %s holds no object kubectl can read\n' "$1" >&2
     return 1
   fi
   pols="$(jq -c 'select(.kind == "InferencePolicy")' <<<"$objs")" || return 1
   n="$(grep -c . <<<"$pols" || true)"
+  if [ "$n" -eq 0 ]; then
+    printf 'no InferencePolicy was checked: %s holds no InferencePolicy\n' "$1" >&2
+    return 1
+  fi
   if [ "$n" -ne 1 ]; then
-    printf '%s holds %s InferencePolicy objects; it must hold exactly one\n' "$1" "$n" >&2
+    printf '%s holds %s InferencePolicy objects; the playground checks and applies one policy per file\n' "$1" "$n" >&2
     return 1
   fi
   ns="$(jq -r '.namespace' <<<"$pols")" || return 1
@@ -105,7 +114,10 @@ policy_check() {
   [ "$rc" -eq 0 ] || return "$rc"
   # kinfctl exited 0. Make sure it checked this file's InferencePolicy: an
   # input with nothing to check must not read as a passing check.
-  id="$(_policy_id "$file")" || die "no InferencePolicy was checked: $file (see above)"
+  # On failure the captured text is the reason (kubectl's and _policy_id's).
+  # On success the id is the last line (after any kubectl warnings).
+  if ! id="$(_policy_id "$file" 2>&1)"; then die "$id"; fi
+  id="${id##*$'\n'}"
   json="$("$k" "${args[@]}" -o json "$file")" ||
     die "kinfctl check -o json failed on $file after the text check passed"
   jq -e --arg p "$id" 'any(.policies[]?; .policy == $p)' >/dev/null 2>&1 <<<"$json" ||
@@ -153,7 +165,7 @@ policy_apply() {
   wait="${POLICY_WAIT_SECONDS:-120}"; poll="${POLICY_POLL_SECONDS:-2}"
   deadline=$((SECONDS + wait))
   while :; do
-    out="$(policy_in_effect "$ctx")" || exit 1
+    out="$(policy_in_effect "$ctx" "$name")" || exit 1
     if grep -qx 'attached=yes' <<<"$out" && grep -qx 'adopted=yes' <<<"$out"; then
       log "policy $name is in effect on pool $POLICY_POOL"
       printf '%s\n' "$out"
@@ -166,36 +178,4 @@ policy_apply() {
     fi
     sleep "$poll"
   done
-}
-
-# _policy_sha256: print the sha256 of standard input.
-_policy_sha256() {
-  local sum
-  if command -v sha256sum >/dev/null 2>&1; then sum="$(sha256sum)" || return 1
-  else sum="$(shasum -a 256)" || return 1; fi
-  printf '%s\n' "${sum%% *}"
-}
-
-policy_in_effect() {
-  local ctx="${1:-}" file name pol pool sha attached adopted
-  [ -n "$ctx" ] || die "usage: policy_in_effect <kube-context>"
-  _policy_need_ns policy_in_effect
-  file="$(_policy_demo_dir)/.state/applied-policy"
-  [ -f "$file" ] || die "no policy has been applied from this checkout ($file is missing); run: just demo routing-policy policy-apply"
-  name="$(cat "$file")"
-  [ -n "$name" ] || die "$file is empty"
-  pol="$(kubectl --context "$ctx" get "$POLICY_RES" "$name" -n "$NAMESPACE" -o json)" ||
-    die "cannot read InferencePolicy $name in namespace $NAMESPACE (context $ctx)"
-  pool="$(kubectl --context "$ctx" get "$POLICY_POOL_RES" "$POLICY_POOL" -n "$NAMESPACE" -o json)" ||
-    die "cannot read pool $POLICY_POOL in namespace $NAMESPACE (context $ctx)"
-  sha="$(jq -cS '.spec' <<<"$pol" | _policy_sha256)" || die "cannot hash the spec of InferencePolicy $name"
-  attached=no
-  if jq -e --arg n "$name" '.spec.policyRef.name == $n and .spec.policyRef.kind == "InferencePolicy"' \
-    >/dev/null <<<"$pool"; then attached=yes; fi
-  adopted=no
-  if jq -e '.metadata.generation as $g | any(.status.conditions[]?;
-      .type == "Accepted" and .status == "True" and .observedGeneration == $g)' >/dev/null <<<"$pol"; then
-    adopted=yes
-  fi
-  printf 'name=%s\nspec_sha256=%s\nattached=%s\nadopted=%s\n' "$name" "$sha" "$attached" "$adopted"
 }
