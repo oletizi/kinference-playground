@@ -128,3 +128,25 @@ load ownership_cleanup_helpers
   assert_status 0
   assert_log 'uninstall kinference-crds -n kpg'
 }
+
+@test "a CRD listing that fails before an uninstall stops cleanup (no uninstall)" {
+  record helmrelease/kpg/kinference-crds
+  reply helm "list -n kpg -a -o json" '[{"name":"kinference-crds","namespace":"kpg"}]'
+  # Listing 1 (the early check) works; listing 2 (the recheck before the
+  # uninstall) fails.
+  reply_nth_rc 2 kubectl "get crd -o json" 1
+  own 'own_cleanup ctx-a'
+  assert_status 1
+  assert_output_has "cannot list CRDs"
+  refute_log 'uninstall'
+}
+
+@test "a CRD listing that is not a list before an uninstall stops cleanup (no uninstall)" {
+  record helmrelease/kpg/kinference-crds
+  reply helm "list -n kpg -a -o json" '[{"name":"kinference-crds","namespace":"kpg"}]'
+  reply_nth 2 kubectl "get crd -o json" 'not json'
+  own 'own_cleanup ctx-a'
+  assert_status 1
+  assert_output_has "did not return a CRD list"
+  refute_log 'uninstall'
+}

@@ -149,16 +149,21 @@ _inst_gateway_api() {
 # version and these values is left alone, so a rerun changes nothing.
 _inst_helm() {
   local ctx="$1" ns="$2" chart="$3" repo="$4" version="$5" values="${6:-}" sha=none desc json vals=()
-  local crds entries=() c last
+  local crds entries=() c last names
   if [ -n "$values" ]; then
     [ -f "$values" ] || die "values file not found: $values"
-    sha="$(_sha256_of "$values")"; vals=(-f "$values")
+    sha="$(_sha256_of "$values")" || die "cannot compute the sha256 of $values"
+    vals=(-f "$values")
   fi
   desc="kinference-playground $chart-$version values-sha256 $sha"
   json="$(own_helm_list "$ctx" -n "$ns")" || die "helm list -n $ns failed (context $ctx)"
+  jq -e 'type == "array"' >/dev/null 2>&1 <<<"$json" ||
+    die "helm list -n $ns -o json did not return a release list (context $ctx)"
   if jq -e --arg n "$chart" 'any(.[]; .name == $n)' >/dev/null <<<"$json"; then
     json="$(helm --kube-context "$ctx" history "$chart" -n "$ns" --max 1 -o json)" ||
       die "helm history $chart -n $ns failed (context $ctx)"
+    jq -e 'type == "array"' >/dev/null 2>&1 <<<"$json" ||
+      die "helm history $chart -n $ns -o json did not return a revision list (context $ctx)"
   else
     json='[]'
   fi
@@ -176,13 +181,22 @@ _inst_helm() {
       die "helm install of release $chart ($repo/$chart $version) in namespace $ns failed or was not ready within $(_inst_timeout)s (context $ctx)"
     log "installed Helm release $chart ($chart-$version)"
   fi
-  crds="$(kubectl --context "$ctx" get crd -o json)" || die "cannot list CRDs (context $ctx)"
+  # The release first, so a failure below still leaves it recorded.
+  own_record "$ctx" "helmrelease/$ns/$chart"
+  crds="$(kubectl --context "$ctx" get crd -o json)" ||
+    die "cannot list CRDs (context $ctx); cannot record the CRDs of release $chart"
+  jq -e '.items | type == "array"' >/dev/null 2>&1 <<<"$crds" ||
+    die "kubectl get crd -o json did not return a CRD list (context $ctx); cannot record the CRDs of release $chart"
+  # Captured, not read from <<<"$(...)": a failure must stop the install, not
+  # leave this release's CRDs unrecorded.
+  names="$(jq -r --arg r "$chart" --arg ns "$ns" '.items[]
+    | select(.metadata.annotations["meta.helm.sh/release-name"] == $r
+        and .metadata.annotations["meta.helm.sh/release-namespace"] == $ns) | .metadata.name' <<<"$crds")" ||
+    die "cannot read the CRD list (context $ctx)"
   while read -r c; do
     if [ -n "$c" ]; then entries+=("crd/$c"); fi
-  done <<<"$(jq -r --arg r "$chart" --arg ns "$ns" '.items[]
-    | select(.metadata.annotations["meta.helm.sh/release-name"] == $r
-        and .metadata.annotations["meta.helm.sh/release-namespace"] == $ns) | .metadata.name' <<<"$crds")"
-  own_record "$ctx" "helmrelease/$ns/$chart" ${entries[@]+"${entries[@]}"}
+  done <<<"$names"
+  if [ "${#entries[@]}" -gt 0 ]; then own_record "$ctx" "${entries[@]}"; fi
 }
 
 # _inst_wait <ctx> <ns> <resource/name> <condition>: wait, bounded, for a

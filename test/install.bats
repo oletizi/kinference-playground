@@ -138,6 +138,17 @@ setup() {
   refute_log 'server-side --field-manager=kinference-playground (--dry-run=server )?-f - -o name'
 }
 
+@test "a CRD list that cannot be read after a chart install stops the install, with the release recorded" {
+  # Listing 5 is the one right after the gateway-crds install (1: preflight;
+  # 2-4: recording the two namespaces and the Gateway API objects).
+  reply_nth 5 kubectl "get crd -o json" 'not json'
+  inst 'install_all ctx-a'
+  assert_status 1
+  assert_output_has "cannot record the CRDs of release gateway-crds"
+  assert_recorded helmrelease/kpg/gateway-crds
+  refute_log 'upgrade --install gateway oci'
+}
+
 @test "a release with other values is upgraded" {
   reply helm "list -n kpg -a -o json" '[{"name":"kinference"}]'
   reply helm "history kinference -n kpg --max 1 -o json" \

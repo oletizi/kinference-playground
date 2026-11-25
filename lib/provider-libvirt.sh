@@ -132,7 +132,7 @@ libvirt_up() {
 }
 
 libvirt_down() {
-  local info state marker pool
+  local info state marker pool state_dir
   if [ -n "$LIBVIRT_HOST" ]; then need ssh; else need virsh; fi
   info="$(_lv_domain)" || exit 1
   if [ -z "$info" ]; then
@@ -156,5 +156,6 @@ libvirt_down() {
   fi
   if [ -n "$LIBVIRT_HOST" ]; then _lv_tunnel_stop; fi
   _provider_remove_kubeconfig
-  rm -f "$(_provider_state_dir)/api-port" "$(_provider_state_dir)/libvirt-volumes"
+  state_dir="$(_provider_state_dir)" || exit 1
+  rm -f "$state_dir/api-port" "$state_dir/libvirt-volumes"
 }

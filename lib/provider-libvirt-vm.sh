@@ -31,22 +31,32 @@ _lv_vol_names() { printf '%s\n' "$VM_NAME.qcow2" "$VM_NAME-seed.iso"; }
 # _lv_vol_entry <pool> <volume>: the record line for a volume.
 _lv_vol_entry() { printf '%s\t%s\t%s\n' "${LIBVIRT_HOST:-local}" "$1" "$2"; }
 
-_lv_vol_record_file() { printf '%s/libvirt-volumes\n' "$(_provider_state_dir)"; }
+# _lv_vol_record_file: print the volume record's path. The callers below run
+# in conditions, where set -e is off, so each checks it with || exit 1.
+_lv_vol_record_file() {
+  local state
+  state="$(_provider_state_dir)" || exit 1
+  printf '%s/libvirt-volumes\n' "$state"
+}
 
 # _lv_vol_recorded <pool> <volume>: true if this checkout created the volume.
 _lv_vol_recorded() {
   local f
-  f="$(_lv_vol_record_file)"
+  f="$(_lv_vol_record_file)" || exit 1
   [ -f "$f" ] && grep -Fxq -- "$(_lv_vol_entry "$1" "$2")" "$f"
 }
 
-_lv_vols_recorded_any() { [ -s "$(_lv_vol_record_file)" ]; }
+_lv_vols_recorded_any() {
+  local f
+  f="$(_lv_vol_record_file)" || exit 1
+  [ -s "$f" ]
+}
 
 # _lv_vol_record <pool>: record both volume names before creating them.
 _lv_vol_record() {
   local v f
-  f="$(_lv_vol_record_file)"
-  mkdir -p "$(dirname "$f")"
+  f="$(_lv_vol_record_file)" || exit 1
+  mkdir -p "${f%/*}" || die "cannot create ${f%/*}"
   for v in $(_lv_vol_names); do
     _lv_vol_recorded "$1" "$v" || _lv_vol_entry "$1" "$v" >> "$f" || die "cannot write $f"
   done
@@ -92,7 +102,8 @@ _lv_image() {
     cache="$(_lv_host sh -c 'echo "$HOME"')" || die "cannot read the home directory on $(_lv_where)"
     cache="$cache/.cache/kinference-playground/images"
   else
-    cache="$(_provider_state_dir)/images"
+    cache="$(_provider_state_dir)" || exit 1
+    cache="$cache/images"
   fi
   file="$cache/$(basename "$IMAGE_URL")"
   _lv_host mkdir -p "$cache" || die "cannot create $cache on $(_lv_where)"
@@ -112,20 +123,25 @@ _lv_image() {
   LIBVIRT_BASE_IMAGE="$file"
 }
 
-_lv_key() { printf '%s/ssh/id_ed25519\n' "$(_provider_state_dir)"; }
+_lv_key() {
+  local state
+  state="$(_provider_state_dir)" || exit 1
+  printf '%s/ssh/id_ed25519\n' "$state"
+}
 
 # _lv_user_data <file>: write the cloud-init user-data for the VM.
 _lv_user_data() {
-  local key
-  key="$(_lv_key)"
+  local key pub
+  key="$(_lv_key)" || exit 1
   if [ ! -f "$key" ]; then
-    mkdir -p "$(dirname "$key")"
+    mkdir -p "${key%/*}" || die "cannot create ${key%/*}"
     ssh-keygen -q -t ed25519 -N '' -C "$PLAYGROUND_MARKER" -f "$key" || die "ssh-keygen failed"
   fi
+  pub="$(cat "$key.pub")" || die "cannot read $key.pub"
   {
     printf '%s\n' '#cloud-config' "hostname: $VM_NAME" 'users:' "  - name: $LIBVIRT_VM_USER"
     printf '%s\n' '    sudo: "ALL=(ALL) NOPASSWD:ALL"' '    shell: /bin/bash' '    lock_passwd: true'
-    printf '%s\n' '    ssh_authorized_keys:' "      - $(cat "$key.pub")"
+    printf '%s\n' '    ssh_authorized_keys:' "      - $pub"
   } > "$1" || die "cannot write $1"
 }
 
@@ -134,7 +150,8 @@ _lv_user_data() {
 # its cleanup trap never replaces a caller's.
 _lv_volumes() (
   local pool="$1" disk="$2" tmp local_ud size
-  local_ud="$(_provider_state_dir)/user-data"
+  local_ud="$(_provider_state_dir)" || exit 1
+  local_ud="$local_ud/user-data"
   _lv_user_data "$local_ud"
   tmp="$(_lv_host mktemp -d)" || die "mktemp -d failed on $(_lv_where)"
   # Expanded now: the function's locals are gone when the trap runs.
@@ -174,10 +191,11 @@ _lv_create() {
 # kept: the VM is disposable, new on every create, and on a private libvirt
 # network.
 _lv_guest() {
-  local ip="$1" jump=()
+  local ip="$1" jump=() key
   shift
   if [ -n "$LIBVIRT_HOST" ]; then jump=(-J "$LIBVIRT_HOST"); fi
-  ssh -i "$(_lv_key)" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+  key="$(_lv_key)" || exit 1
+  ssh -i "$key" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
     -o LogLevel=ERROR -o ConnectTimeout=5 ${jump[@]+"${jump[@]}"} -- "$LIBVIRT_VM_USER@$ip" "$(_lv_q "$@")"
 }
 

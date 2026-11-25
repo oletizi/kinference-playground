@@ -96,6 +96,31 @@ load provider_helpers
   refute_log 'delete'
 }
 
+@test "without a demo directory, state paths fail instead of pointing elsewhere" {
+  cfg lima
+  local nodemo="$WORK/not-a-demo"
+  mkdir -p "$nodemo"
+  prov "PROVIDER_DEMO_DIR='$nodemo'; _provider_remove_kubeconfig; echo removed"
+  assert_status 1
+  assert_output_has "install-k3s.sh not found"
+  assert_output_lacks "removed"
+  prov "PROVIDER_DEMO_DIR='$nodemo'; provider_kubeconfig"
+  assert_status 1
+  assert_output_lacks "/kubeconfig"
+  # In a condition (set -e off) the volume record lookup still stops.
+  prov "PROVIDER_DEMO_DIR='$nodemo'; if _lv_vols_recorded_any; then echo recorded=yes; else echo recorded=no; fi"
+  assert_status 1
+  assert_output_lacks "recorded="
+}
+
+@test "lima: down stops before deleting state files when the demo directory is wrong" {
+  cfg lima
+  reply limactl "list --format json" ""
+  prov "PROVIDER_DEMO_DIR='$WORK/not-a-demo'; provider_down"
+  assert_status 1
+  assert_output_has "install-k3s.sh not found"
+}
+
 # --- libvirt markers and arguments -----------------------------------------
 
 @test "libvirt: a same-name domain without the marker makes up and down die naming it" {

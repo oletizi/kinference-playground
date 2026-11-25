@@ -78,7 +78,7 @@ lima_up() {
 }
 
 lima_down() {
-  local info status marker
+  local info status marker state
   need limactl jq
   info="$(_lima_instance)" || exit 1
   if [ -z "$info" ]; then
@@ -90,5 +90,6 @@ lima_down() {
     limactl delete --force "$VM_NAME" || die "limactl delete $VM_NAME failed"
   fi
   _provider_remove_kubeconfig
-  rm -f "$(_provider_state_dir)/lima.yaml"
+  state="$(_provider_state_dir)" || exit 1
+  rm -f "$state/lima.yaml"
 }

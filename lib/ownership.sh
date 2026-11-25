@@ -115,7 +115,7 @@ _own_read_record() {
 # --- own_preflight ---
 
 own_preflight() {
-  local ctx="${1:-}" ns="${2:-}" rec json name rns chart crd group g conflicts=() c n e
+  local ctx="${1:-}" ns="${2:-}" rec json name rns chart crd group g conflicts=() c n e rows
   [ -n "$ctx" ] && [ -n "$ns" ] || die "usage: own_preflight <kube-context> <namespace>"
   rec="$(_own_read_record "$ctx" "$ns")" || exit 1
 
@@ -130,6 +130,10 @@ own_preflight() {
   json="$(own_helm_list "$ctx" -A)" || die "helm list failed (context $ctx)"
   jq -e 'type == "array"' >/dev/null 2>&1 <<<"$json" ||
     die "helm list -A -o json did not return a release list (context $ctx)"
+  # Rows are captured before the loop: a failing $(...) after <<< would only
+  # leave the loop with nothing to check.
+  rows="$(jq -r '.[] | [.name, .namespace, .chart] | @tsv' <<<"$json")" ||
+    die "cannot read the Helm release list (context $ctx)"
   while IFS=$'\t' read -r name rns chart; do
     [ -n "$name" ] || continue
     chart="${chart%-[0-9]*}" # the chart field is <chart>-<version>
@@ -138,11 +142,13 @@ own_preflight() {
       _own_recorded "helmrelease/$rns/$name" "$rec" ||
         conflicts+=("helmrelease/$rns/$name: Helm release of chart $chart that the playground did not install")
     fi
-  done <<<"$(jq -r '.[] | [.name, .namespace, .chart] | @tsv' <<<"$json")"
+  done <<<"$rows"
 
   json="$(kubectl --context "$ctx" get crd -o json)" || die "cannot list CRDs (context $ctx)"
   jq -e '.items | type == "array"' >/dev/null 2>&1 <<<"$json" ||
     die "kubectl get crd -o json did not return a CRD list (context $ctx)"
+  rows="$(jq -r '.items[] | [.metadata.name, .spec.group] | @tsv' <<<"$json")" ||
+    die "cannot read the CRD list (context $ctx)"
   while IFS=$'\t' read -r crd group; do
     [ -n "$crd" ] || continue
     for g in "${OWN_CRD_GROUPS[@]}"; do
@@ -152,7 +158,7 @@ own_preflight() {
         break
       fi
     done
-  done <<<"$(jq -r '.items[] | [.metadata.name, .spec.group] | @tsv' <<<"$json")"
+  done <<<"$rows"
 
   for e in "${OWN_CLUSTER_OBJECTS[@]}"; do
     json="$(kubectl --context "$ctx" get "${e%%/*}" "${e#*/}" --ignore-not-found -o name)" ||
@@ -187,7 +193,7 @@ own_record() {
   manifest="$(jq -n --arg n "$OWN_RECORD_NAME" --arg ns "$NAMESPACE" --arg m "$OWN_MANAGED_BY" \
     --arg e "$rec"$'\n' '{apiVersion: "v1", kind: "ConfigMap",
       metadata: {name: $n, namespace: $ns, labels: {"app.kubernetes.io/managed-by": $m}},
-      data: {entries: $e}}')"
+      data: {entries: $e}}')" || die "own_record: cannot build the ConfigMap $OWN_RECORD_NAME"
   kubectl --context "$ctx" apply -f - >/dev/null <<<"$manifest" ||
     die "cannot write ConfigMap $OWN_RECORD_NAME in namespace $NAMESPACE (context $ctx); does the namespace exist?"
 }

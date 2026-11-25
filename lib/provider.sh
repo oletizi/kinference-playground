@@ -36,7 +36,14 @@ _provider_demo_dir() {
   printf '%s\n' "$dir"
 }
 
-_provider_state_dir() { printf '%s/.state\n' "$(_provider_demo_dir)"; }
+# _provider_state_dir: print the demo's .state directory. Callers capture it
+# (d="$(_provider_state_dir)" || exit 1) rather than nesting it in another
+# command's arguments, where its failure would be ignored.
+_provider_state_dir() {
+  local d
+  d="$(_provider_demo_dir)" || exit 1
+  printf '%s/.state\n' "$d"
+}
 
 # _provider_pins: source pins.env and check the VM pins exist.
 _provider_pins() {
@@ -88,8 +95,8 @@ _provider_free_port() {
 # user and context renamed to kinference-playground.
 _provider_write_kubeconfig() {
   local server="$1" state raw
-  state="$(_provider_state_dir)"
-  mkdir -p "$state"
+  state="$(_provider_state_dir)" || exit 1
+  mkdir -p "$state" || die "cannot create $state"
   raw="$(cat)"
   grep -q 'server: https://127.0.0.1:6443' <<<"$raw" ||
     die "the k3s kubeconfig from the VM has no 'server: https://127.0.0.1:6443' line; cannot rewrite it"
@@ -111,7 +118,9 @@ _provider_require_marker() {
 }
 
 _provider_remove_kubeconfig() {
-  rm -f "$(_provider_state_dir)/kubeconfig"
+  local state
+  state="$(_provider_state_dir)" || exit 1
+  rm -f "$state/kubeconfig"
 }
 
 # _provider_require_loaded: die unless config_load ran.
@@ -148,10 +157,11 @@ provider_context() {
 }
 
 provider_kubeconfig() {
+  local state
   _provider_require_loaded
   case "$PROVIDER" in
     existing) ;;
-    lima|libvirt) printf '%s/kubeconfig\n' "$(_provider_state_dir)" ;;
+    lima|libvirt) state="$(_provider_state_dir)" || exit 1; printf '%s/kubeconfig\n' "$state" ;;
     *) die "PROVIDER='$PROVIDER' is not valid; use one of: lima, libvirt, existing" ;;
   esac
 }

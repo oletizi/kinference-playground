@@ -198,7 +198,7 @@ _own_delete_object() {
 }
 
 own_cleanup() {
-  local ctx="${1:-}" rec e ns name g group refusals="" rels_json i crd
+  local ctx="${1:-}" rec e ns name g group refusals="" rels_json i crd rel_crds nsrels crd_rows
   local releases=() others=() namespaces=() crds=() check_crds=() delete_crds=()
   [ -n "$ctx" ] || die "usage: own_cleanup <kube-context>"
   [ -n "${NAMESPACE:-}" ] || die "own_cleanup: NAMESPACE is not set; call config_load first"
@@ -217,12 +217,15 @@ own_cleanup() {
   done <<<"$rec"
   # The namespace holding the record goes last.
   if _own_recorded "namespace/$NAMESPACE" "$rec"; then namespaces+=("$NAMESPACE"); fi
-  rels_json="$(printf '%s\n' ${releases[@]+"${releases[@]}"} | jq -R . | jq -sc 'map(select(. != ""))')"
+  rels_json="$(printf '%s\n' ${releases[@]+"${releases[@]}"} | jq -R . | jq -sc 'map(select(. != ""))')" ||
+    die "cannot list the recorded Helm releases"
 
   # CRDs to check: recorded ones that exist, and every existing CRD in OWN_CRD_GROUPS.
   _OWN_CRD_JSON="$(kubectl --context "$ctx" get crd -o json)" || die "cannot list CRDs (context $ctx)"
   jq -e '.items | type == "array"' >/dev/null 2>&1 <<<"$_OWN_CRD_JSON" ||
     die "kubectl get crd -o json did not return a CRD list (context $ctx)"
+  crd_rows="$(jq -r '.items[] | [.metadata.name, .spec.group] | @tsv' <<<"$_OWN_CRD_JSON")" ||
+    die "cannot read the CRD list (context $ctx)"
   while IFS=$'\t' read -r name group; do
     [ -n "$name" ] || continue
     if _own_in "$name" ${crds[@]+"${crds[@]}"}; then
@@ -231,10 +234,11 @@ own_cleanup() {
     for g in "${OWN_CRD_GROUPS[@]}"; do
       if [ "$group" = "$g" ] || [[ "$group" == *".$g" ]]; then check_crds+=("$name"); break; fi
     done
-  done <<<"$(jq -r '.items[] | [.metadata.name, .spec.group] | @tsv' <<<"$_OWN_CRD_JSON")"
+  done <<<"$crd_rows"
 
   for ns in ${namespaces[@]+"${namespaces[@]}"}; do
-    refusals+="$(_own_ns_refusals "$ctx" "$ns" "$(_own_ns_releases "$ns" ${releases[@]+"${releases[@]}"})")" || exit 1
+    nsrels="$(_own_ns_releases "$ns" ${releases[@]+"${releases[@]}"})" || exit 1
+    refusals+="$(_own_ns_refusals "$ctx" "$ns" "$nsrels")" || exit 1
     refusals+=$'\n'
   done
   for name in ${check_crds[@]+"${check_crds[@]}"}; do
@@ -251,11 +255,15 @@ own_cleanup() {
     ns="${releases[$i]%%/*}"; name="${releases[$i]#*/}"
     _own_release_present "$ctx" "$ns" "$name" || continue
     # Uninstalling a release deletes the CRDs it templates, and with them
-    # every custom resource of those kinds: recheck them first.
-    for crd in $(_own_release_crds "$ctx" "$ns" "$name"); do
+    # every custom resource of those kinds: recheck them first. The list is
+    # captured first so that a failure to read it stops cleanup (a failing
+    # $(...) in a for list would only empty the list).
+    rel_crds="$(_own_release_crds "$ctx" "$ns" "$name")" || exit 1
+    while read -r crd; do
+      [ -n "$crd" ] || continue
       refusals="$(_own_late_refusals _own_crd_refusals "$ctx" "$crd" "$rec" "$rels_json")" || exit 1
       _own_refuse "found just before uninstalling Helm release $name, which would delete CRD $crd; cleanup stopped there and the record is kept. Move or remove those objects, then run cleanup again" "$refusals"
-    done
+    done <<<"$rel_crds"
     helm --kube-context "$ctx" uninstall "$name" -n "$ns" --wait ||
       die "helm uninstall $name -n $ns failed (context $ctx)"
   done
@@ -267,7 +275,8 @@ own_cleanup() {
       die "cannot delete CRD $name (context $ctx)"
   done
   for ns in ${namespaces[@]+"${namespaces[@]}"}; do
-    refusals="$(_own_late_refusals _own_ns_refusals "$ctx" "$ns" "$(_own_ns_releases "$ns" ${releases[@]+"${releases[@]}"})")" || exit 1
+    nsrels="$(_own_ns_releases "$ns" ${releases[@]+"${releases[@]}"})" || exit 1
+    refusals="$(_own_late_refusals _own_ns_refusals "$ctx" "$ns" "$nsrels")" || exit 1
     _own_refuse "found just before deleting namespace $ns; cleanup stopped there and the record is kept. Move or remove those objects, then run cleanup again" "$refusals"
     kubectl --context "$ctx" delete namespace "$ns" --ignore-not-found --wait=true ||
       die "cannot delete namespace $ns (context $ctx)"
