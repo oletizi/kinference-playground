@@ -29,6 +29,12 @@ RUNNER="trap scn_cleanup EXIT; gw_open ctx-a"
   scn "$RUNNER; wait_queue_settled copy-a above 2 0"
   assert_eq changed "${lines[${#lines[@]}-1]}"
   rm -f "$(curl_key GET 127.0.0.1:49001/metrics)".*
+  # Crossing on the second read of a pair is not yet settled either.
+  kmetrics 1 1 0
+  kmetrics 2 3 0
+  scn "$RUNNER; wait_queue_settled copy-a above 2 0"
+  assert_eq changed "${lines[${#lines[@]}-1]}"
+  rm -f "$(curl_key GET 127.0.0.1:49001/metrics)".*
   kmetrics 1 1 0
   kmetrics 2 1 0
   scn "$RUNNER; wait_queue_settled copy-a above 2 0"
