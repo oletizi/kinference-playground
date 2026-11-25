@@ -1,0 +1,27 @@
+# A deliberate mistake, and an easy one to make: the avoid-busy-replicas drop
+# has no `backend: { type: Local }` line. queuedPrompts is known only for
+# local copies, so without that line the exclusion does not say which kind
+# of destination it is about, and kinfctl rejects it. Otherwise this is the
+# example policy, listing-1.yaml.
+apiVersion: kinference.buoyant.io/v1alpha1
+kind: InferencePolicy
+metadata:
+  name: missing-local-backend
+spec:
+  unmatched: ServeLocal
+  rules:
+    - name: sensitive-workloads-stay-local
+      matches:
+        - tenant: research
+      route:
+        consider:
+          - models: { fromRequest: true }
+            backends: { type: Local }
+        exclude:
+          - name: avoid-busy-replicas
+            drop:
+              queuedPrompts: { greaterThan: 2 }
+        select:
+          - type: Local
+            minimize: PredictedTTFT
+        onEmpty: Reject

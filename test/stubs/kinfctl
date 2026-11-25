@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Test stub: logs every call and answers from fixture files (see fixture-stub.bash).
+# kinfctl takes no context flag; the flag name below never occurs.
+source "$(dirname "$0")/fixture-stub.bash"
+fixture_stub kinfctl --no-context-flag "$@"

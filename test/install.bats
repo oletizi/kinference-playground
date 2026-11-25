@@ -178,6 +178,19 @@ setup() {
   refute_log 'rollout'
 }
 
+@test "install leaves the pool's policyRef to policy-apply" {
+  # policy-apply sets spec.policyRef with its own field manager. Install
+  # applies the pool client-side from a manifest without policyRef, and a
+  # client-side apply leaves alone a field that neither its last applied
+  # configuration nor the new manifest has, so a rerun keeps the policy
+  # attached. Only the Gateway API CRDs are applied server-side.
+  inst 'install_all ctx-a'
+  assert_status 0
+  assert_eq 1 "$(grep -c 'kind: InferencePool$' "$STUB_CALL_LOG.stdin")"
+  assert_eq 0 "$(grep -c 'policyRef' "$STUB_CALL_LOG.stdin")"
+  assert_eq 1 "$(grep -c -E '^kubectl .* apply --server-side --field-manager=kinference-playground -f - ' "$STUB_CALL_LOG")"
+}
+
 @test "install leaves the caller's traps alone" {
   inst 'trap "echo caller-trap" EXIT; install_all ctx-a; trap -p EXIT'
   assert_status 0
