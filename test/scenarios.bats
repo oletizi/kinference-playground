@@ -94,7 +94,7 @@ E_LINE='E   spec.rules[0].route.exclude[0].drop.queuedPrompts: DropTermWrongClas
   refute_log "^kinfctl"
 }
 
-@test "broken-policy: both mistakes rejected with kinfctl's own lines: pass, printed verbatim, exit 0" {
+@test "broken-policy: both mistakes flagged with kinfctl's own lines: pass, printed verbatim, exit 0" {
   demo
   in_effect sensitive-local r
   kinfctl_says "$UNKNOWN" 1 "$W_LINE"
@@ -104,8 +104,8 @@ E_LINE='E   spec.rules[0].route.exclude[0].drop.queuedPrompts: DropTermWrongClas
   assert_output_has "attached=yes adopted=yes"
   assert_output_has "$W_LINE"
   assert_output_has "$E_LINE"
-  assert_output_has "required check: broken-policy: kinfctl check rejects $UNKNOWN: pass"
-  assert_output_has "required check: broken-policy: kinfctl check rejects $MISSING: pass"
+  assert_output_has "required check: broken-policy: kinfctl check flags $UNKNOWN: pass"
+  assert_output_has "required check: broken-policy: kinfctl check flags $MISSING: pass"
   assert_output_has "Kinference 0.1.0-alpha.8. The model servers are simulators: every timing here is simulated"
 }
 
@@ -120,8 +120,8 @@ E_LINE='E   spec.rules[0].route.exclude[0].drop.queuedPrompts: DropTermWrongClas
     '{"ok":true,"policies":[{"policy":"kpg/missing-local-backend"}]}'
   scenario broken-policy
   assert_status 1
-  assert_output_has "[fail] $MISSING: expected kinfctl to reject it; kinfctl found nothing to fix: it accepted a broken policy"
-  assert_output_has "required check: broken-policy: kinfctl check rejects $MISSING: fail"
+  assert_output_has "[fail] $MISSING: expected kinfctl to flag it; kinfctl found nothing to fix: it accepted a broken policy"
+  assert_output_has "required check: broken-policy: kinfctl check flags $MISSING: fail"
 }
 
 @test "broken-policy: a file kinfctl could not check, or findings with no E/W line, is inconclusive, never a pass" {
@@ -131,9 +131,9 @@ E_LINE='E   spec.rules[0].route.exclude[0].drop.queuedPrompts: DropTermWrongClas
   kinfctl_says "$MISSING" 1 "something went wrong"
   scenario broken-policy
   assert_status 1
-  assert_output_has "required check: broken-policy: kinfctl check rejects $UNKNOWN: inconclusive"
+  assert_output_has "required check: broken-policy: kinfctl check flags $UNKNOWN: inconclusive"
   assert_output_has "kinfctl could not check the input (exit 2)"
-  assert_output_has "required check: broken-policy: kinfctl check rejects $MISSING: inconclusive"
+  assert_output_has "required check: broken-policy: kinfctl check flags $MISSING: inconclusive"
   assert_output_has "printed no E or W finding line"
 }
 
@@ -168,6 +168,7 @@ kinference_worker_queued_prompts_mean30s{model=\"sim-model\",worker=\"$IP_B:8000
   demo
   in_effect sensitive-local r
   idle_cluster "$POD_B"
+  printf 'HTTP/1.1 200 OK\r\n\r\n' > "$(curl_key POST "$GW").5.headers"
   scenario busy-copies
   assert_status 1
   assert_eq "busy-copy-b-1" "$(grep -o 'busy-copy-[ab]-[0-9]*' "$STUB_CALL_LOG" | head -n 1)"
@@ -177,7 +178,10 @@ kinference_worker_queued_prompts_mean30s{model=\"sim-model\",worker=\"$IP_B:8000
   assert_output_has "the preconditions did not hold"
   assert_output_has "provider stand-in log for"
   assert_output_has "required check: busy-copies step 3: both copies busy, the request is refused naming the rule and the provider stand-in receives nothing: inconclusive"
-  assert_output_has "[pass] step 4"
+  assert_output_has "[pass] step 4.1: expected a local copy (copy-a or copy-b); got copy-b"
+  # The fifth gateway request (step 4.2) has no evidence of its copy.
+  assert_output_has "[inconclusive] step 4.2: expected a local copy (copy-a or copy-b); got unknown"
+  assert_output_has "required check: busy-copies step 4: load removed, requests are served again: inconclusive"
   assert_all_dead
 }
 
@@ -239,10 +243,88 @@ assert_all_dead() {
 
 @test "scn_step puts the verdict in front of the report line; scn_why offers no reason when preconditions failed" {
   lib "scn_step fail 2 copy-a '$(cat "$TRACES/send-copy-b.json")' 'copy-b was busy' policy-reading"
-  assert_eq "[fail] step 2: expected copy-a; got copy-b (HTTP 200); per the policy: copy-b was busy" "$output"
+  assert_eq "[fail] step 2: expected copy-a; got copy-b (HTTP 200); the policy intended: copy-b was busy" "$output"
   lib "scn_why 'copy-b was busy' 'b=settled' 'a=changed'"
   assert_output_has "the preconditions did not hold"
   assert_output_lacks "copy-b was busy"
+}
+
+@test "scn_step: on fail or inconclusive the explanation is labelled as what the policy intended" {
+  lib "scn_step inconclusive 2 copy-a '$(cat "$TRACES/send-copy-b.json")' 'copy-b was busy' policy-reading"
+  assert_eq "[inconclusive] step 2: expected copy-a; got copy-b (HTTP 200); the policy intended: copy-b was busy" "$output"
+  lib "scn_step pass 2 copy-b '$(cat "$TRACES/send-copy-b.json")' 'copy-a was busy' policy-reading"
+  assert_output_has "; per the policy: copy-a was busy"
+  assert_output_lacks "intended"
+}
+
+@test "scn_combine: fail wins, then inconclusive; pass only when every verdict passed" {
+  lib "scn_combine pass pass; scn_combine pass inconclusive; scn_combine inconclusive fail; scn_combine pass"
+  assert_eq "$(printf 'pass\ninconclusive\nfail\npass')" "$output"
+}
+
+@test "scn_summary: a missing KINFERENCE_VERSION stops it, naming the variable" {
+  lib "unset KINFERENCE_VERSION; scn_required one pass; scn_summary"
+  assert_status 1
+  assert_output_has "KINFERENCE_VERSION is not set"
+  assert_output_lacks "unknown"
+}
+
+@test "scn_step5_observation: a neutral observation that cites the control" {
+  lib "scn_step5_observation settled copy-a copy-a; scn_step5_observation changed copy-a copy-b; scn_step5_observation settled unknown copy-a"
+  assert_eq "$(printf 'observed: Kinference picked copy-a; the no-cache control (step 3) went to copy-a; reported, not scored
+inconclusive: the preconditions did not hold (destination copy-a; the no-cache control (step 3) went to copy-b); reported, not scored
+inconclusive: no evidence of the serving copy (the no-cache control (step 3) went to copy-a); reported, not scored')" "$output"
+  assert_output_lacks "decision"
+  assert_output_lacks "balanc"
+}
+
+@test "broken-policy: says flagged and prints kinfctl's own error and warning counts" {
+  demo
+  in_effect sensitive-local r
+  kinfctl_says "$UNKNOWN" 1 "$W_LINE
+1 policy checked, 1 with findings: 0 error(s), 1 warning(s)"
+  kinfctl_says "$MISSING" 1 "$E_LINE"
+  scenario broken-policy
+  assert_status 0
+  assert_output_has "[pass] $UNKNOWN: expected kinfctl to flag it; flagged by kinfctl (exit 1; kinfctl counted 0 error(s), 1 warning(s))"
+  assert_output_has "[pass] $MISSING: expected kinfctl to flag it; flagged by kinfctl (exit 1; kinfctl printed no count line)"
+  assert_output_lacks "rejected it"
+}
+
+# cache_cluster: both copies idle with no prefix-cache counter, Kinference's
+# means and index at 0, resets that wake, warms that answer but never reach
+# the index, and the gateway answering 200 from copy-b.
+cache_cluster() {
+  local p
+  idle_cluster "$POD_B"
+  answer GET 127.0.0.1:49001/metrics "kinference_index_blocks 0
+kinference_index_workers 0
+kinference_worker_queued_prompts_mean30s{model=\"sim-model\",worker=\"$IP_A:8000\"} 0
+kinference_worker_queued_prompts_mean30s{model=\"sim-model\",worker=\"$IP_B:8000\"} 0"
+  for p in 41001 41002; do
+    answer POST "127.0.0.1:$p/sleep" '{}'
+    answer POST "127.0.0.1:$p/wake_up" '{}'
+    answer GET "127.0.0.1:$p/is_sleeping" '{"is_sleeping":false}'
+    answer POST "127.0.0.1:$p/v1/chat/completions" '{"usage":{"prompt_tokens":64}}'
+  done
+}
+
+@test "cache-vs-load: an unverified warm makes the finding inconclusive; only step 4 is a required check" {
+  demo
+  in_effect sensitive-local r
+  cache_cluster
+  scenario cache-vs-load
+  assert_status 1
+  assert_output_has "copy-a warm=unverified"
+  assert_output_has "membership before step 1: [{\"name\":\"$POD_A\""
+  assert_output_has "membership after step 2: [{\"name\":\"$POD_A\""
+  assert_output_has "evidence: step 1 went to copy-b after the caches were reset and copy-a was warmed directly; step 2 went to copy-b after the caches were reset and copy-b was warmed directly"
+  assert_output_has "capability finding: cache steered the choice (cache-vs-load steps 1 and 2): inconclusive"
+  assert_output_has "required check: cache-vs-load step 4: the warm copy is busy, P goes to the cold idle copy: inconclusive"
+  assert_eq 1 "$(grep -c '^required check:' <<<"$output")"
+  assert_output_has "capability finding: step 5: cache against light load (cache-vs-load step 5): inconclusive"
+  assert_output_lacks "decision"
+  assert_all_dead
 }
 
 @test "an unknown scenario name lists the three scenarios" {

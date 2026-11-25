@@ -95,10 +95,15 @@ ia="$(wait_idle copy-a "$SCN_IDLE_TIMEOUT")" || exit 1
 ib="$(wait_idle copy-b "$SCN_IDLE_TIMEOUT")" || exit 1
 pre=("copy-a idle=$ia" "copy-b idle=$ib")
 scn_pre_line "${pre[@]}"
-s4="$(send step-4 "$TENANT" "$PROBE")" || exit 1
-v4="$(scn_verdict local "$s4" "${pre[@]}")" || exit 1
 why="$(scn_why "the held requests were stopped and both copies worked through their queues, so neither had more than $THR queued prompts" "${pre[@]}")" || exit 1
-scn_step "$v4" 4 "a local copy (copy-a or copy-b)" "$s4" "$why" policy-reading
+# "Requests are served again": two requests, each must be served locally.
+s41="$(send step-4.1 "$TENANT" "$PROBE")" || exit 1
+v41="$(scn_verdict local "$s41" "${pre[@]}")" || exit 1
+scn_step "$v41" 4.1 "a local copy (copy-a or copy-b)" "$s41" "$why" policy-reading
+s42="$(send step-4.2 "$TENANT" "$PROBE")" || exit 1
+v42="$(scn_verdict local "$s42" "${pre[@]}")" || exit 1
+scn_step "$v42" 4.2 "a local copy (copy-a or copy-b)" "$s42" "$why" policy-reading
+v4="$(scn_combine "$v41" "$v42")" || exit 1
 scn_required "busy-copies step 4: load removed, requests are served again" "$v4"
 
 rc=0

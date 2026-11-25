@@ -4,8 +4,9 @@
 #
 # Each file in policies/mistakes/ is checked against the installed pool (the
 # pool context is what lets kinfctl see a model name no destination serves).
-# The required check for each file: kinfctl rejects it, that is policy_check
+# The required check for each file: kinfctl flags it, that is policy_check
 # exits 1 and kinfctl printed its own E (error) or W (warning) finding lines.
+# The report quotes kinfctl's own error and warning counts.
 # kinfctl accepting the file (0) fails the check; a file kinfctl could not
 # check (2) or a playground error (3) is inconclusive, with the reason.
 #
@@ -29,14 +30,21 @@ for f in "${MISTAKES[@]}"; do
   v="$(scn_rejection_verdict "$rc" "$out")" || exit 1
   case "$rc:$v" in
     0:*) reason="kinfctl found nothing to fix: it accepted a broken policy" ;;
-    1:pass) reason="kinfctl rejected it with the findings above" ;;
-    1:*) reason="policy_check exited 1 but kinfctl printed no E or W finding line, so the output does not show a rejection" ;;
+    1:pass)
+      # kinfctl's own count line, e.g. "... 0 error(s), 1 warning(s)".
+      counts="$(grep -Eo '[0-9]+ error\(s\), [0-9]+ warning\(s\)' <<<"$out" | tail -n 1)" || counts=""
+      if [ -n "$counts" ]; then
+        reason="flagged by kinfctl (exit 1; kinfctl counted $counts)"
+      else
+        reason="flagged by kinfctl (exit 1; kinfctl printed no count line)"
+      fi ;;
+    1:*) reason="policy_check exited 1 but kinfctl printed no E or W finding line, so the output does not show kinfctl flagging it" ;;
     2:*) reason="kinfctl could not check the input (exit 2), so the file was not checked" ;;
     3:*) reason="the playground could not run the check (exit 3; see the [error] line above)" ;;
     *) reason="policy_check exited $rc, which is none of 0, 1, 2 or 3" ;;
   esac
-  echo "[$v] $f: expected kinfctl to reject it; $reason"
-  scn_required "broken-policy: kinfctl check rejects $f" "$v"
+  echo "[$v] $f: expected kinfctl to flag it; $reason"
+  scn_required "broken-policy: kinfctl check flags $f" "$v"
 done
 
 rc=0

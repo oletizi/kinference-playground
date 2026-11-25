@@ -45,9 +45,19 @@
 #                                copy-a or copy-b when the evidence says that
 #                                copy served the request, else unknown
 #   scn_other_copy <copy>        the other simulator copy
+#   scn_combine <verdict>...     one verdict for a step of several requests:
+#                                fail if any failed, else inconclusive if any
+#                                was, else pass
+#   scn_step5_observation <precondition-state> <step-5-copy> <step-3-copy>
+#                                cache-vs-load step 5's disposition: what
+#                                Kinference picked, next to where the no-cache
+#                                control went; never scored
 #   scn_step <verdict> <step> <expect> <actual-json> <explanation> <source>
 #                                one report line (report_line) with its
-#                                verdict in front of it
+#                                verdict in front of it. On fail or
+#                                inconclusive the explanation is labelled
+#                                "the policy intended:", not "per the
+#                                policy:": it is not what happened
 #   scn_required <name> <pass|fail|inconclusive>
 #   scn_finding <name> <disposition>
 #                                record a required check or a capability
@@ -201,7 +211,37 @@ scn_step() {
   [ "$#" -eq 6 ] || die "usage: scn_step <verdict> <step> <expect> <actual-json> <explanation> <source>"
   shift
   line="$(report_line "$@")" || exit 1
+  case "$verdict" in
+    fail|inconclusive) line="${line/per the policy: /the policy intended: }" ;;
+  esac
   printf '[%s] %s\n' "$verdict" "$line"
+}
+
+scn_combine() {
+  local v out=pass
+  [ "$#" -gt 0 ] || die "usage: scn_combine <verdict>..."
+  for v in "$@"; do
+    case "$v" in
+      fail) out=fail ;;
+      inconclusive) if [ "$out" = pass ]; then out=inconclusive; fi ;;
+      pass) ;;
+      *) die "scn_combine: '$v' is not pass, fail or inconclusive" ;;
+    esac
+  done
+  echo "$out"
+}
+
+scn_step5_observation() {
+  local pre="${1:-}" d5="${2:-}" d3="${3:-}" control
+  [ "$#" -eq 3 ] || die "usage: scn_step5_observation <precondition-state> <step-5-copy> <step-3-copy>"
+  control="the no-cache control (step 3) went to $d3"
+  if [ "$d5" = unknown ]; then
+    echo "inconclusive: no evidence of the serving copy ($control); reported, not scored"
+  elif [ "$pre" != settled ]; then
+    echo "inconclusive: the preconditions did not hold (destination $d5; $control); reported, not scored"
+  else
+    echo "observed: Kinference picked $d5; $control; reported, not scored"
+  fi
 }
 
 scn_required() {
@@ -218,7 +258,8 @@ scn_finding() {
 scn_summary() {
   local i n="${#_SCN_REQ_NAMES[@]}" bad=0
   [ "$n" -gt 0 ] || die "scn_summary: no required check was recorded"
-  printf '== summary (Kinference %s; timings are simulated)\n' "${KINFERENCE_VERSION:-unknown}"
+  [ -n "${KINFERENCE_VERSION:-}" ] || die "scn_summary: KINFERENCE_VERSION is not set; source the demo's pins.env first"
+  printf '== summary (Kinference %s; timings are simulated)\n' "$KINFERENCE_VERSION"
   for (( i = 0; i < n; i++ )); do
     printf 'required check: %s: %s\n' "${_SCN_REQ_NAMES[$i]}" "${_SCN_REQ_VERDICTS[$i]}"
     if [ "${_SCN_REQ_VERDICTS[$i]}" != pass ]; then bad=$(( bad + 1 )); fi

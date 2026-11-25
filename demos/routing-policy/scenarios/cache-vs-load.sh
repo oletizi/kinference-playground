@@ -69,7 +69,10 @@ if [ "$pre" = settled ]; then verified=verified; fi
 f="$(classify_cache_finding "$s_1" "$s_2" "$same" "$verified")" || exit 1
 d1="$(scn_served_copy "$s_1")" || exit 1
 d2="$(scn_served_copy "$s_2")" || exit 1
-echo "finding: cache steered the choice: $f (step 1 went to $d1, step 2 to $d2; pool membership unchanged: $same; resets, warms and idle waits: $verified)"
+echo "membership before step 1: $m0"
+echo "membership after step 2: $m1"
+echo "evidence: step 1 went to $d1 after the caches were reset and copy-a was warmed directly; step 2 went to $d2 after the caches were reset and copy-b was warmed directly"
+echo "finding: cache steered the choice: $f (pool membership unchanged: $same; resets, warms and idle waits: $verified)"
 scn_finding "cache steered the choice (cache-vs-load steps 1 and 2)" "$f"
 
 echo "-- step 3: the control: a fresh prompt with no cached prefix, both copies idle"
@@ -81,6 +84,7 @@ scn_pre_line "${pre[@]}"
 s3="$(send step-3 "$TENANT" "$FRESH")" || exit 1
 why="$(scn_why "no copy held any of the prompt's prefix, so this shows where a request goes with no cache advantage" "${pre[@]}")" || exit 1
 scn_step control 3 "no particular copy (the control)" "$s3" "$why" policy-reading
+d3="$(scn_served_copy "$s3")" || exit 1
 
 echo "-- step 4: copy-a warm with P and busy, copy-b cold and idle"
 ia="$(wait_idle copy-a "$SCN_IDLE_TIMEOUT")" || exit 1
@@ -120,15 +124,11 @@ pre=("copy-a idle at start=$ia" "copy-b idle at start=$ib" "caches reset=$r" "co
   "copy-a above 0 before=$a_load" "copy-a at or below $THR before=$a_elig" "copy-b idle before=$b_pre"
   "copy-a above 0 after=$a_load_post" "copy-a at or below $THR after=$a_elig_post" "copy-b at or below $THR after=$b_post")
 scn_pre_line "${pre[@]}"
-why="$(scn_why "both copies were eligible: copy-a held P's prefix with a light queue, copy-b was cold and idle; the policy picks the lower predicted time to first token, and how Kinference weighs cache against load is what this step observes" "${pre[@]}")" || exit 1
+why="$(scn_why "both copies were eligible: copy-a held P's prefix with a light queue, copy-b was cold and idle; the policy picks the lower predicted time to first token" "${pre[@]}")" || exit 1
 scn_step observation 5 "no scored outcome (an observation)" "$s5" "$why" policy-reading
 d5="$(scn_served_copy "$s5")" || exit 1
 p5="$(scn_preconds "${pre[@]}")" || exit 1
-if [ "$p5" = settled ] && [ "$d5" != unknown ]; then
-  obs="observed: Kinference picked $d5 (reported, not scored; whether it supports the 'balancing cache and load' claim is the user's decision)"
-else
-  obs="inconclusive (preconditions: $p5, destination: $d5)"
-fi
+obs="$(scn_step5_observation "$p5" "$d5" "$d3")" || exit 1
 echo "observation: $obs"
 scn_finding "step 5: cache against light load (cache-vs-load step 5)" "$obs"
 release_busy copy-a
