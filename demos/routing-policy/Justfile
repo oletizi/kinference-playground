@@ -1,0 +1,5 @@
+set shell := ["bash", "-cu"]
+
+# List this demo's targets
+default:
+    @just --justfile {{justfile()}} --list
