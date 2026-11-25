@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Test stub: uname -s / -m answer from STUB_UNAME_S and STUB_UNAME_M.
+case "${1:-}" in
+  -s) echo "${STUB_UNAME_S:?STUB_UNAME_S not set}" ;;
+  -m) echo "${STUB_UNAME_M:?STUB_UNAME_M not set}" ;;
+  *) echo "uname stub: unsupported args: $*" >&2; exit 2 ;;
+esac

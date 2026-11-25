@@ -8,3 +8,7 @@ default:
 config:
     @if [ ! -f config.local.env ]; then cp config.example.env config.local.env; echo "Created config.local.env from config.example.env; edit it for your environment." >&2; fi
     @bash -c 'source ../../lib/common.sh; source ../../lib/config.sh; config_load .; config_print'
+
+# Check prerequisites for the configured provider and install kinfctl to .state/bin
+prereqs:
+    @bash -c 'source ../../lib/common.sh; source ../../lib/config.sh; source ../../lib/prereqs.sh; config_load .; prereqs_check; kinfctl_install .state/bin; log "prerequisites ok for provider $PROVIDER; kinfctl at .state/bin/kinfctl"'

@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# Prerequisite checks and kinfctl install. Source this (after lib/common.sh); do not execute.
+#
+#   platform_id               print darwin-arm64 | linux-amd64 | linux-arm64, else die
+#   prereqs_check             die naming every missing tool for the configured provider
+#   kinfctl_install <dir>     download, verify and install kinfctl to <dir>/kinfctl
+#
+# prereqs_check needs PROVIDER and LIBVIRT_HOST, so the caller runs config_load first.
+# kinfctl_install reads the pins from PINS_FILE (default demos/routing-policy/pins.env).
+
+_PREREQS_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+KINFCTL_RELEASES_URL="https://github.com/Kinference-AI/kinference-releases/releases/download"
+LIBVIRT_TOOLS=(virsh virt-install qemu-img cloud-localds)
+
+platform_id() {
+  local os arch
+  os="$(uname -s)"; arch="$(uname -m)"
+  case "$os $arch" in
+    "Darwin arm64") echo darwin-arm64 ;;
+    "Linux x86_64") echo linux-amd64 ;;
+    "Linux aarch64"|"Linux arm64") echo linux-arm64 ;;
+    *) die "unsupported platform: $os $arch; supported platforms are darwin-arm64, linux-amd64, linux-arm64" ;;
+  esac
+}
+
+# _remote_libvirt_missing: run one ssh to LIBVIRT_HOST and print the missing items.
+_remote_libvirt_missing() {
+  local script out
+  script="for t in ${LIBVIRT_TOOLS[*]}; do command -v \"\$t\" >/dev/null 2>&1 || echo \"missing:\$t\"; done
+[ -e /dev/kvm ] || echo \"missing:/dev/kvm\""
+  out="$(printf '%s\n' "$script" | ssh -o BatchMode=yes "$LIBVIRT_HOST" bash -s)" ||
+    die "cannot run commands on LIBVIRT_HOST '$LIBVIRT_HOST' over ssh (BatchMode, so key-based login is required)"
+  printf '%s\n' "$out" | sed -n 's/^missing://p'
+}
+
+prereqs_check() {
+  local local_tools=(kubectl helm jq curl just) missing
+  [ -n "${PROVIDER:-}" ] || die "prereqs_check: PROVIDER is not set; call config_load first"
+  case "$PROVIDER" in
+    lima) local_tools+=(limactl) ;;
+    libvirt)
+      if [ -n "${LIBVIRT_HOST-}" ]; then local_tools+=(ssh); else local_tools+=("${LIBVIRT_TOOLS[@]}"); fi ;;
+    existing) ;;
+    *) die "prereqs_check: PROVIDER='$PROVIDER' is not valid; use one of: lima, libvirt, existing" ;;
+  esac
+  need "${local_tools[@]}"
+  if [ "$PROVIDER" = libvirt ] && [ -n "${LIBVIRT_HOST-}" ]; then
+    missing="$(_remote_libvirt_missing | tr '\n' ' ')"
+    if [ -n "${missing// /}" ]; then
+      die "missing on LIBVIRT_HOST $LIBVIRT_HOST: ${missing% }"
+    fi
+  fi
+}
+
+_sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'
+  else shasum -a 256 "$1" | awk '{print $1}'; fi
+}
+
+kinfctl_install() {
+  local dest="${1:-}" pins platform var want url asset tmp got listed
+  [ -n "$dest" ] || die "kinfctl_install: destination directory argument is required"
+  pins="${PINS_FILE:-$_PREREQS_ROOT/demos/routing-policy/pins.env}"
+  [ -f "$pins" ] || die "pins file not found: $pins"
+  # shellcheck disable=SC1090
+  source "$pins"
+  platform="$(platform_id)"
+  var="KINFCTL_SHA256_$(printf '%s' "$platform" | tr 'a-z-' 'A-Z_')"
+  want="${!var:-}"
+  [ -n "$want" ] || die "pins.env has no $var for platform $platform"
+
+  if [ -f "$dest/kinfctl" ] && [ "$(_sha256_of "$dest/kinfctl")" = "$want" ]; then
+    log "kinfctl $KINFCTL_VERSION already installed at $dest/kinfctl"
+    return 0
+  fi
+
+  asset="kinfctl-$KINFCTL_VERSION-$platform"
+  url="$KINFCTL_RELEASES_URL/v$KINFCTL_VERSION/$asset"
+  mkdir -p "$dest"
+  tmp="$(mktemp -d)"
+  curl -fsSL --retry 3 -o "$tmp/$asset" "$url" || { rm -rf "$tmp"; die "download failed: $url"; }
+  curl -fsSL --retry 3 -o "$tmp/$asset.sha256" "$url.sha256" || { rm -rf "$tmp"; die "download failed: $url.sha256"; }
+  got="$(_sha256_of "$tmp/$asset")"
+  listed="$(awk '{print $1; exit}' "$tmp/$asset.sha256")"
+  if [ "$got" != "$listed" ]; then
+    rm -rf "$tmp"
+    die "kinfctl checksum mismatch: downloaded file is $got but the release's $asset.sha256 says $listed"
+  fi
+  if [ "$got" != "$want" ]; then
+    rm -rf "$tmp"
+    die "kinfctl checksum mismatch: downloaded file is $got but pins.env pins $want for $platform"
+  fi
+  chmod +x "$tmp/$asset"
+  mv "$tmp/$asset" "$dest/kinfctl"
+  rm -rf "$tmp"
+  log "installed kinfctl $KINFCTL_VERSION to $dest/kinfctl"
+}

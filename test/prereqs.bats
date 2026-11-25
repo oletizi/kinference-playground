@@ -1,0 +1,149 @@
+load helpers
+
+GOOD_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+BAD_SHA=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+
+setup() {
+  WORK="$(mktemp -d)"
+  export STUB_CURL_LOG="$WORK/curl.log" STUB_SSH_LOG="$WORK/ssh.log"
+  : > "$STUB_CURL_LOG"; : > "$STUB_SSH_LOG"
+  FAKEBIN="$WORK/fakebin"; mkdir -p "$FAKEBIN"
+  # A pins file whose kinfctl digests are the test's GOOD_SHA.
+  PINS="$WORK/pins.env"
+  cat > "$PINS" <<EOF
+KINFCTL_VERSION=9.9.9
+KINFCTL_SHA256_DARWIN_ARM64=$GOOD_SHA
+KINFCTL_SHA256_LINUX_AMD64=$GOOD_SHA
+KINFCTL_SHA256_LINUX_ARM64=$GOOD_SHA
+EOF
+  export PINS_FILE="$PINS"
+}
+
+teardown() { rm -rf "$WORK"; }
+
+# fake_tools <name>...: put do-nothing executables on the fake PATH.
+fake_tools() {
+  local t
+  for t in "$@"; do printf '#!/bin/sh\nexit 0\n' > "$FAKEBIN/$t"; chmod +x "$FAKEBIN/$t"; done
+}
+
+# stubbed <command>: run with the stubs first on PATH.
+stubbed() {
+  run env PATH="$REPO_ROOT/test/stubs:/usr/bin:/bin" bash -c \
+    "source '$REPO_ROOT/lib/common.sh'; source '$REPO_ROOT/lib/prereqs.sh'; $1"
+}
+
+# prereqs <command>: run with only the fake tools (plus system utilities) on PATH.
+prereqs() {
+  run env PATH="$FAKEBIN:/usr/bin:/bin" bash -c \
+    "source '$REPO_ROOT/lib/common.sh'; source '$REPO_ROOT/lib/prereqs.sh'; $1"
+}
+
+@test "platform_id maps the three supported platforms" {
+  STUB_UNAME_S=Darwin STUB_UNAME_M=arm64 stubbed platform_id
+  [ "$status" -eq 0 ]; [ "$output" = darwin-arm64 ]
+  STUB_UNAME_S=Linux STUB_UNAME_M=x86_64 stubbed platform_id
+  [ "$output" = linux-amd64 ]
+  STUB_UNAME_S=Linux STUB_UNAME_M=aarch64 stubbed platform_id
+  [ "$output" = linux-arm64 ]
+}
+
+@test "platform_id on Darwin x86_64 dies naming it and listing the supported platforms" {
+  STUB_UNAME_S=Darwin STUB_UNAME_M=x86_64 stubbed platform_id
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Darwin x86_64"* ]]
+  [[ "$output" == *"darwin-arm64"* ]]
+  [[ "$output" == *"linux-amd64"* ]]
+  [[ "$output" == *"linux-arm64"* ]]
+}
+
+@test "kinfctl_install with matching checksums installs the binary" {
+  export STUB_UNAME_S=Linux STUB_UNAME_M=x86_64 STUB_SHA256=$GOOD_SHA \
+    STUB_CURL_SHA256_BODY="$GOOD_SHA  kinfctl-9.9.9-linux-amd64" STUB_CURL_BINARY_BODY=fake-binary
+  stubbed "kinfctl_install '$WORK/bin'"
+  [ "$status" -eq 0 ]
+  [ -x "$WORK/bin/kinfctl" ]
+  grep -q 'Kinference-AI/kinference-releases/releases/download/v9.9.9/kinfctl-9.9.9-linux-amd64$' "$STUB_CURL_LOG"
+  grep -q 'kinfctl-9.9.9-linux-amd64.sha256$' "$STUB_CURL_LOG"
+}
+
+@test "kinfctl_install dies and leaves no binary when the downloaded .sha256 disagrees" {
+  export STUB_UNAME_S=Linux STUB_UNAME_M=x86_64 STUB_SHA256=$GOOD_SHA \
+    STUB_CURL_SHA256_BODY="$BAD_SHA  kinfctl-9.9.9-linux-amd64" STUB_CURL_BINARY_BODY=fake-binary
+  stubbed "kinfctl_install '$WORK/bin'"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"checksum"* ]]
+  [ ! -e "$WORK/bin/kinfctl" ]
+}
+
+@test "kinfctl_install dies and leaves no binary when the pinned sha256 disagrees" {
+  export STUB_UNAME_S=Linux STUB_UNAME_M=x86_64 STUB_SHA256=$BAD_SHA \
+    STUB_CURL_SHA256_BODY="$BAD_SHA  kinfctl-9.9.9-linux-amd64" STUB_CURL_BINARY_BODY=fake-binary
+  stubbed "kinfctl_install '$WORK/bin'"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"pins.env"* ]]
+  [ ! -e "$WORK/bin/kinfctl" ]
+}
+
+@test "kinfctl_install skips the download when the installed binary matches the pin" {
+  export STUB_UNAME_S=Linux STUB_UNAME_M=x86_64 STUB_SHA256=$GOOD_SHA \
+    STUB_CURL_SHA256_BODY="$GOOD_SHA" STUB_CURL_BINARY_BODY=fake-binary
+  mkdir -p "$WORK/bin"; echo existing > "$WORK/bin/kinfctl"; chmod +x "$WORK/bin/kinfctl"
+  stubbed "kinfctl_install '$WORK/bin'"
+  [ "$status" -eq 0 ]
+  [ ! -s "$STUB_CURL_LOG" ]
+}
+
+@test "prereqs_check names every missing always-local tool" {
+  fake_tools kubectl
+  prereqs "PROVIDER=existing; LIBVIRT_HOST=; prereqs_check"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"helm"* ]]; [[ "$output" == *"jq"* ]]; [[ "$output" == *"just"* ]]
+}
+
+@test "prereqs_check for existing needs only the always-local tools" {
+  fake_tools kubectl helm jq curl just
+  prereqs "PROVIDER=existing; LIBVIRT_HOST=; prereqs_check"
+  [ "$status" -eq 0 ]
+}
+
+@test "prereqs_check for lima needs limactl" {
+  fake_tools kubectl helm jq curl just
+  prereqs "PROVIDER=lima; LIBVIRT_HOST=; prereqs_check"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"limactl"* ]]
+}
+
+@test "prereqs_check for local libvirt names the missing libvirt tools" {
+  fake_tools kubectl helm jq curl just virsh
+  prereqs "PROVIDER=libvirt; LIBVIRT_HOST=; prereqs_check"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"virt-install"* ]]; [[ "$output" == *"qemu-img"* ]]
+  [[ "$output" == *"cloud-localds"* ]]
+}
+
+@test "remote libvirt passes with no local virsh when the host has everything" {
+  fake_tools kubectl helm jq curl just
+  ln -s "$REPO_ROOT/test/stubs/ssh" "$FAKEBIN/ssh"
+  prereqs "PROVIDER=libvirt; LIBVIRT_HOST=me@kvm-box; prereqs_check"
+  [ "$status" -eq 0 ]
+  grep -q -e '-o BatchMode=yes me@kvm-box' "$STUB_SSH_LOG"
+  [ "$(grep -c '^ARGS' "$STUB_SSH_LOG")" -eq 1 ]
+}
+
+@test "remote libvirt dies naming the host and every missing remote tool" {
+  fake_tools kubectl helm jq curl just
+  ln -s "$REPO_ROOT/test/stubs/ssh" "$FAKEBIN/ssh"
+  export STUB_SSH_OUT='missing:virsh\nmissing:/dev/kvm'
+  prereqs "PROVIDER=libvirt; LIBVIRT_HOST=me@kvm-box; prereqs_check"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"me@kvm-box"* ]]
+  [[ "$output" == *"virsh"* ]]; [[ "$output" == *"/dev/kvm"* ]]
+}
+
+@test "remote libvirt needs local ssh" {
+  fake_tools kubectl helm jq curl just
+  prereqs "PROVIDER=libvirt; LIBVIRT_HOST=me@kvm-box; prereqs_check"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"ssh"* ]]
+}

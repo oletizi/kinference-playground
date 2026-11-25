@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Test stub: records its arguments and stdin in STUB_SSH_LOG, then prints
+# STUB_SSH_OUT (the "missing:<name>" lines the remote script would print).
+{ echo "ARGS: $*"; cat; } >> "${STUB_SSH_LOG:?STUB_SSH_LOG not set}"
+[ -z "${STUB_SSH_OUT:-}" ] || printf '%b\n' "$STUB_SSH_OUT"
