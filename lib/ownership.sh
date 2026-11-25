@@ -57,6 +57,21 @@ _OWN_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # NAMESPACE (which holds the record) first.
 own_namespaces() { printf '%s\n' "$1" "$1$OWN_PROVIDER_NS_SUFFIX"; }
 
+# own_helm_list <ctx> <scope>...: print `helm list <scope> -o json` covering
+# releases in every status. Helm 3 needs -a for that (it hides pending and
+# failed releases otherwise); Helm 4 lists every status and has no -a.
+own_helm_list() {
+  local ctx="$1" v all=()
+  shift
+  v="$(helm version --template '{{.Version}}')" || die "cannot run helm version"
+  case "$v" in
+    v3.*) all=(-a) ;;
+    v4.*) ;;
+    *) die "helm version '$v' is not supported; the playground works with Helm 3 or 4" ;;
+  esac
+  helm --kube-context "$ctx" list "$@" ${all[@]+"${all[@]}"} -o json
+}
+
 # _own_in <word> <list>...: true if <word> is one of <list>.
 _own_in() {
   local w="$1" x
@@ -108,7 +123,7 @@ own_preflight() {
     fi
   done <<<"$(own_namespaces "$ns")"
 
-  json="$(helm --kube-context "$ctx" list -A -a -o json)" || die "helm list failed (context $ctx)"
+  json="$(own_helm_list "$ctx" -A)" || die "helm list failed (context $ctx)"
   jq -e 'type == "array"' >/dev/null 2>&1 <<<"$json" ||
     die "helm list -A -o json did not return a release list (context $ctx)"
   while IFS=$'\t' read -r name rns chart; do

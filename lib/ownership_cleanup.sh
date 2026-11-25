@@ -149,7 +149,7 @@ _own_custom_resource_type() {
 # _own_release_present <ctx> <ns> <name>: true if the Helm release exists.
 _own_release_present() {
   local json
-  json="$(helm --kube-context "$1" list -n "$2" -a -o json)" || die "helm list -n $2 failed (context $1)"
+  json="$(own_helm_list "$1" -n "$2")" || die "helm list -n $2 failed (context $1)"
   jq -e --arg n "$3" 'type == "array" and any(.[]; .name == $n)' >/dev/null 2>&1 <<<"$json"
 }
 

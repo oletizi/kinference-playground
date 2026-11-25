@@ -141,7 +141,7 @@ _inst_helm() {
     sha="$(_sha256_of "$values")"; vals=(-f "$values")
   fi
   desc="kinference-playground $chart-$version values-sha256 $sha"
-  json="$(helm --kube-context "$ctx" list -n "$ns" -a -o json)" || die "helm list -n $ns failed (context $ctx)"
+  json="$(own_helm_list "$ctx" -n "$ns")" || die "helm list -n $ns failed (context $ctx)"
   if jq -e --arg n "$chart" 'any(.[]; .name == $n)' >/dev/null <<<"$json"; then
     json="$(helm --kube-context "$ctx" history "$chart" -n "$ns" --max 1 -o json)" ||
       die "helm history $chart -n $ns failed (context $ctx)"

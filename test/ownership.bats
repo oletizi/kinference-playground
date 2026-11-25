@@ -104,6 +104,23 @@ load ownership_helpers
   assert_output_has "helm list"
 }
 
+@test "with Helm 4, release listings have no -a (Helm 4 lists every status)" {
+  reply helm "version --template {{.Version}}" v4.3.1
+  reply helm "list -A -o json" '[{"name":"kinference","namespace":"default","chart":"kinference-0.1.0-alpha.8"}]'
+  crds
+  own 'own_preflight ctx-a kpg'
+  assert_status 1
+  assert_output_has "helmrelease/default/kinference"
+  refute_log 'list .*-a '
+}
+
+@test "an unknown Helm major version stops the preflight" {
+  reply helm "version --template {{.Version}}" v5.0.0
+  own 'own_preflight ctx-a kpg'
+  assert_status 1
+  assert_output_has "helm version 'v5.0.0' is not supported"
+}
+
 @test "library functions leave no traps set" {
   releases; crds
   own 'trap "echo caller" EXIT; own_preflight ctx-a kpg; trap -p EXIT'

@@ -16,6 +16,8 @@ own_setup() {
   export OWN_GC_WAIT_SECONDS=0 OWN_GC_POLL_SECONDS=0
   : > "$STUB_CALL_LOG"
   mkdir -p "$STUB_FIXTURES/kubectl" "$STUB_FIXTURES/helm"
+  # Helm 3, so release listings carry -a (see own_helm_list).
+  reply helm "version --template {{.Version}}" v3.15.0
   crds
 }
 
