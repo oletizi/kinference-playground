@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Test stub: logs every call and answers from fixture files (see fixture-stub.bash).
+# The connection flag (-c qemu:///system) is left out of the fixture key.
+source "$(dirname "$0")/fixture-stub.bash"
+fixture_stub virsh -c "$@"

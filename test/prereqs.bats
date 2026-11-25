@@ -195,3 +195,11 @@ prereqs() {
   [ "$status" -eq 1 ]
   [ -z "$(ls -A "$WORK/bin")" ]
 }
+
+@test "kinfctl_install leaves a caller's EXIT trap in place" {
+  export STUB_UNAME_S=Linux STUB_UNAME_M=x86_64 STUB_SHA256=$GOOD_SHA \
+    STUB_CURL_SHA256_BODY="$GOOD_SHA  kinfctl-9.9.9-linux-amd64" STUB_CURL_BINARY_BODY=fake-binary
+  stubbed "trap 'echo caller-exit-trap-ran' EXIT; kinfctl_install '$WORK/bin'"
+  [ "$status" -eq 0 ]
+  assert_output_has "caller-exit-trap-ran"
+}

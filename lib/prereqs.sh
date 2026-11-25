@@ -89,22 +89,24 @@ kinfctl_install() {
   url="$KINFCTL_RELEASES_URL/v$KINFCTL_VERSION/$asset"
   mkdir -p "$dest"
   tmp="$(mktemp -d "$dest/.kinfctl.XXXXXX")"
-  trap 'rm -rf "$tmp"' EXIT INT TERM
-  curl -fsSL --retry 3 -o "$tmp/$asset" "$url" || { rm -rf "$tmp"; die "download failed: $url"; }
-  curl -fsSL --retry 3 -o "$tmp/$asset.sha256" "$url.sha256" || { rm -rf "$tmp"; die "download failed: $url.sha256"; }
-  got="$(_sha256_of "$tmp/$asset")"
-  listed="$(awk '{print $1; exit}' "$tmp/$asset.sha256")"
-  if [ "$got" != "$listed" ]; then
-    rm -rf "$tmp"
-    die "kinfctl checksum mismatch: downloaded file is $got but the release's $asset.sha256 says $listed"
-  fi
-  if [ "$got" != "$want" ]; then
-    rm -rf "$tmp"
-    die "kinfctl checksum mismatch: downloaded file is $got but pins.env pins $want for $platform"
-  fi
-  chmod +x "$tmp/$asset"
-  mv "$tmp/$asset" "$dest/kinfctl"
-  rm -rf "$tmp"
-  trap - EXIT INT TERM
+  # The download runs in a subshell so its cleanup trap never replaces a
+  # caller's traps; die in it exits only the subshell. The path is expanded
+  # now: the function's locals are gone when the trap runs.
+  (
+    trap "rm -rf $(printf '%q' "$tmp")" EXIT
+    trap 'exit 130' INT TERM
+    curl -fsSL --retry 3 -o "$tmp/$asset" "$url" || die "download failed: $url"
+    curl -fsSL --retry 3 -o "$tmp/$asset.sha256" "$url.sha256" || die "download failed: $url.sha256"
+    got="$(_sha256_of "$tmp/$asset")"
+    listed="$(awk '{print $1; exit}' "$tmp/$asset.sha256")"
+    if [ "$got" != "$listed" ]; then
+      die "kinfctl checksum mismatch: downloaded file is $got but the release's $asset.sha256 says $listed"
+    fi
+    if [ "$got" != "$want" ]; then
+      die "kinfctl checksum mismatch: downloaded file is $got but pins.env pins $want for $platform"
+    fi
+    chmod +x "$tmp/$asset"
+    mv "$tmp/$asset" "$dest/kinfctl"
+  ) || exit 1
   log "installed kinfctl $KINFCTL_VERSION to $dest/kinfctl"
 }

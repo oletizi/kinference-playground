@@ -11,11 +11,13 @@
 #   No fixture: print nothing and exit 0 (an empty answer, e.g. "not found"
 #   under --ignore-not-found). With "-f -" in argv, stdin is appended to
 #   STUB_CALL_LOG.stdin so tests can inspect applied manifests.
+#   When the ssh stub runs the call for a remote host (STUB_VIA_SSH set), the
+#   logged line starts with "ssh:<host> ".
 fixture_stub() {
   local tool="$1" ctxflag="$2" skip=0 a prev="" key file n
   shift 2
   local args=()
-  printf '%s %s\n' "$tool" "$*" >> "${STUB_CALL_LOG:?STUB_CALL_LOG not set}"
+  printf '%s%s %s\n' "${STUB_VIA_SSH:+ssh:$STUB_VIA_SSH }" "$tool" "$*" >> "${STUB_CALL_LOG:?STUB_CALL_LOG not set}"
   for a in "$@"; do
     if [ "$skip" = 1 ]; then skip=0; continue; fi
     if [ "$a" = "$ctxflag" ]; then skip=1; continue; fi

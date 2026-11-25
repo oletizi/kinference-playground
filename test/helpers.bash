@@ -13,6 +13,44 @@ assert_output_has() {
   return 1
 }
 
+# Fixture answers for the stubs in test/stubs (see fixture-stub.bash).
+# reply <tool> <argv-without-context> <body>: the stub prints <body> for that call.
+reply() {
+  local key="$2"
+  mkdir -p "$STUB_FIXTURES/$1"
+  printf '%s\n' "$3" > "$STUB_FIXTURES/$1/${key//\//%}"
+}
+
+# reply_nth <n> <tool> <argv-without-context> <body>: the n-th such call gets <body>.
+reply_nth() {
+  local key="$3"
+  mkdir -p "$STUB_FIXTURES/$2"
+  printf '%s\n' "$4" > "$STUB_FIXTURES/$2/${key//\//%}.$1"
+}
+
+# reply_rc <tool> <argv-without-context> <status>: that call exits with <status>.
+reply_rc() {
+  local key="$2"
+  mkdir -p "$STUB_FIXTURES/$1"
+  printf '%s\n' "$3" > "$STUB_FIXTURES/$1/${key//\//%}.rc"
+}
+
+# refute_log <regex>: fail if any line of STUB_CALL_LOG matches. A plain
+# "! grep" does not fail a bats test unless it is the last line.
+refute_log() {
+  if grep -E -- "$1" "$STUB_CALL_LOG"; then
+    echo "unexpected call(s) matching: $1" >&2
+    return 1
+  fi
+}
+
+# assert_log <regex>: fail unless some line of STUB_CALL_LOG matches.
+assert_log() {
+  grep -E -q -- "$1" "$STUB_CALL_LOG" && return 0
+  printf 'expected a call matching: %s\ncalls were:\n%s\n' "$1" "$(cat "$STUB_CALL_LOG")" >&2
+  return 1
+}
+
 # assert_output_lacks <text>: fail if $output contains <text> literally.
 assert_output_lacks() {
   case "$output" in *"$1"*)

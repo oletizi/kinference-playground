@@ -12,3 +12,11 @@ config:
 # Check prerequisites for the configured provider and install kinfctl to .state/bin
 prereqs:
     @bash -c 'source ../../lib/common.sh; source ../../lib/config.sh; source ../../lib/prereqs.sh; config_load .; prereqs_check; kinfctl_install .state/bin; log "prerequisites ok for provider $PROVIDER; kinfctl at .state/bin/kinfctl"'
+
+# Create (or reuse) the cluster for the configured provider; kubeconfig in .state/kubeconfig for VMs
+cluster-up:
+    @bash -c 'source ../../lib/common.sh; source ../../lib/config.sh; source ../../lib/prereqs.sh; source ../../lib/provider.sh; config_load .; prereqs_check; provider_up'
+
+# Delete the playground VM (PROVIDER=existing: deletes nothing)
+cluster-down:
+    @bash -c 'source ../../lib/common.sh; source ../../lib/config.sh; source ../../lib/prereqs.sh; source ../../lib/provider.sh; config_load .; provider_down'
