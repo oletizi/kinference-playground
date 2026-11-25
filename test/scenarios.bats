@@ -191,6 +191,14 @@ assert_all_dead() {
   if [ -s "$STUB_HOLD_PIDS" ]; then all_dead "$STUB_HOLD_PIDS" || return 1; fi
 }
 
+@test "summary: an observation is labelled as unscored and never changes the exit code" {
+  lib "scn_required one pass; scn_observation 'step 5' 'observed: copy-a'; scn_summary"
+  assert_status 0
+  assert_output_has "observation (not scored): step 5: observed: copy-a"
+  assert_output_lacks "capability finding"
+  assert_output_has "result: all 1 required check(s) passed"
+}
+
 @test "summary: a not-demonstrated finding leaves the exit code 0 when every required check passed" {
   lib "scn_required one pass; scn_required two pass; scn_finding 'cache steered the choice' not-demonstrated; scn_summary"
   assert_status 0
@@ -322,7 +330,8 @@ kinference_worker_queued_prompts_mean30s{model=\"sim-model\",worker=\"$IP_B:8000
   assert_output_has "capability finding: cache steered the choice (cache-vs-load steps 1 and 2): inconclusive"
   assert_output_has "required check: cache-vs-load step 4: the warm copy is busy, P goes to the cold idle copy: inconclusive"
   assert_eq 1 "$(grep -c '^required check:' <<<"$output")"
-  assert_output_has "capability finding: step 5: cache against light load (cache-vs-load step 5): inconclusive"
+  assert_output_has "observation (not scored): step 5: cache against light load (cache-vs-load step 5): inconclusive"
+  assert_output_lacks "capability finding: step 5"
   assert_output_lacks "decision"
   assert_all_dead
 }

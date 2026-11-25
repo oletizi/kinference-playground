@@ -130,7 +130,7 @@ d5="$(scn_served_copy "$s5")" || exit 1
 p5="$(scn_preconds "${pre[@]}")" || exit 1
 obs="$(scn_step5_observation "$p5" "$d5" "$d3")" || exit 1
 echo "observation: $obs"
-scn_finding "step 5: cache against light load (cache-vs-load step 5)" "$obs"
+scn_observation "step 5: cache against light load (cache-vs-load step 5)" "$obs"
 release_busy copy-a
 ia="$(wait_idle copy-a "$SCN_IDLE_TIMEOUT")" || exit 1
 echo "end: copy-a idle after the light load: $ia"

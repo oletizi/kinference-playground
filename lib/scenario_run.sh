@@ -60,8 +60,10 @@
 #                                policy:": it is not what happened
 #   scn_required <name> <pass|fail|inconclusive>
 #   scn_finding <name> <disposition>
-#                                record a required check or a capability
-#                                finding for the summary (in the scenario's
+#   scn_observation <name> <what was observed>
+#                                record a required check, a capability
+#                                finding or an unscored observation for the
+#                                summary (in the scenario's
 #                                own shell, not in $(...))
 #   scn_summary                  print every required check and finding;
 #                                return 0 only when every required check
@@ -77,6 +79,8 @@ _SCN_REQ_NAMES=()
 _SCN_REQ_VERDICTS=()
 _SCN_FIND_NAMES=()
 _SCN_FIND_DISPS=()
+_SCN_OBS_NAMES=()
+_SCN_OBS_DISPS=()
 
 scn_check_name() {
   local n
@@ -255,6 +259,11 @@ scn_finding() {
   _SCN_FIND_NAMES+=("$1"); _SCN_FIND_DISPS+=("$2")
 }
 
+scn_observation() {
+  [ "$#" -eq 2 ] && [ -n "$2" ] || die "usage: scn_observation <name> <what was observed>"
+  _SCN_OBS_NAMES+=("$1"); _SCN_OBS_DISPS+=("$2")
+}
+
 scn_summary() {
   local i n="${#_SCN_REQ_NAMES[@]}" bad=0
   [ "$n" -gt 0 ] || die "scn_summary: no required check was recorded"
@@ -266,6 +275,9 @@ scn_summary() {
   done
   for i in ${_SCN_FIND_NAMES[@]+"${!_SCN_FIND_NAMES[@]}"}; do
     printf 'capability finding: %s: %s\n' "${_SCN_FIND_NAMES[$i]}" "${_SCN_FIND_DISPS[$i]}"
+  done
+  for i in ${_SCN_OBS_NAMES[@]+"${!_SCN_OBS_NAMES[@]}"}; do
+    printf 'observation (not scored): %s: %s\n' "${_SCN_OBS_NAMES[$i]}" "${_SCN_OBS_DISPS[$i]}"
   done
   if [ "$bad" -eq 0 ]; then
     printf 'result: all %s required check(s) passed (findings are reported, never scored)\n' "$n"
