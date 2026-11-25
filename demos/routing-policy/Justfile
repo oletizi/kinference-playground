@@ -3,3 +3,8 @@ set shell := ["bash", "-cu"]
 # List this demo's targets
 default:
     @just --justfile {{justfile()}} --list
+
+# Create config.local.env from the example if absent, then print the effective config
+config:
+    @if [ ! -f config.local.env ]; then cp config.example.env config.local.env; echo "Created config.local.env from config.example.env; edit it for your environment." >&2; fi
+    @bash -c 'source ../../lib/common.sh; source ../../lib/config.sh; config_load .; config_print'
