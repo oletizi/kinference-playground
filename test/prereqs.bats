@@ -29,6 +29,10 @@ fake_tools() {
   local t
   [ -e "$FAKEBIN/uname" ] || ln -s "$REPO_ROOT/test/stubs/uname" "$FAKEBIN/uname"
   for t in "$@"; do printf '#!/bin/sh\nexit 0\n' > "$FAKEBIN/$t"; chmod +x "$FAKEBIN/$t"; done
+  # helm answers `helm version` with STUB_HELM_VERSION (default a Helm 4).
+  if [ -e "$FAKEBIN/helm" ]; then
+    printf '#!/bin/sh\necho "${STUB_HELM_VERSION:-v4.3.1}"\n' > "$FAKEBIN/helm"
+  fi
 }
 
 # stubbed <command>: run with the stubs first on PATH.
@@ -113,6 +117,15 @@ prereqs() {
       assert_output_has "$t"
     fi
   done
+}
+
+@test "prereqs_check stops on a Helm major version other than 3 or 4" {
+  fake_tools kubectl helm jq curl just
+  STUB_HELM_VERSION=v5.0.0 prereqs "PROVIDER=existing; LIBVIRT_HOST=; prereqs_check"
+  assert_status 1
+  assert_output_has "helm version 'v5.0.0' is not supported"
+  STUB_HELM_VERSION=v3.15.0 prereqs "PROVIDER=existing; LIBVIRT_HOST=; prereqs_check"
+  assert_status 0
 }
 
 @test "prereqs_check for existing needs only the always-local tools" {

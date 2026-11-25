@@ -55,6 +55,7 @@ prereqs_check() {
   if [ "${#missing[@]}" -gt 0 ]; then
     die "missing required tool(s): ${missing[*]}"
   fi
+  helm_major >/dev/null
   if [ "$PROVIDER" = libvirt ] && [ -n "${LIBVIRT_HOST-}" ]; then
     missing_remote="$(_remote_libvirt_missing | tr '\n' ' ')"
     if [ -n "${missing_remote// /}" ]; then

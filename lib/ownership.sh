@@ -42,6 +42,14 @@ OWN_HELM_CHARTS=(gateway-crds gateway kinference-crds kinference)
 #   kinference.buoyant.io      the kinference-crds chart (InferencePolicy and others)
 OWN_CRD_GROUPS=(gateway.networking.k8s.io gateway.linkerd.io kinference.buoyant.io)
 
+# Other cluster-scoped objects install creates, as record entries: the
+# ValidatingAdmissionPolicy and its binding in standard-install.yaml. Each is
+# a conflict if it exists unrecorded.
+OWN_CLUSTER_OBJECTS=(
+  validatingadmissionpolicies.admissionregistration.k8s.io/safe-upgrades.gateway.networking.k8s.io
+  validatingadmissionpolicybindings.admissionregistration.k8s.io/safe-upgrades.gateway.networking.k8s.io
+)
+
 # Namespaces install creates (own_namespaces): the configured NAMESPACE, and
 # NAMESPACE plus this suffix for the provider stand-in, which plays a model
 # provider outside the playground's own namespace. Each is recorded as
@@ -61,14 +69,10 @@ own_namespaces() { printf '%s\n' "$1" "$1$OWN_PROVIDER_NS_SUFFIX"; }
 # releases in every status. Helm 3 needs -a for that (it hides pending and
 # failed releases otherwise); Helm 4 lists every status and has no -a.
 own_helm_list() {
-  local ctx="$1" v all=()
+  local ctx="$1" major all=()
   shift
-  v="$(helm version --template '{{.Version}}')" || die "cannot run helm version"
-  case "$v" in
-    v3.*) all=(-a) ;;
-    v4.*) ;;
-    *) die "helm version '$v' is not supported; the playground works with Helm 3 or 4" ;;
-  esac
+  major="$(helm_major)" || exit 1
+  if [ "$major" = 3 ]; then all=(-a); fi
   helm --kube-context "$ctx" list "$@" ${all[@]+"${all[@]}"} -o json
 }
 
@@ -111,7 +115,7 @@ _own_read_record() {
 # --- own_preflight ---
 
 own_preflight() {
-  local ctx="${1:-}" ns="${2:-}" rec json name rns chart crd group g conflicts=() c n
+  local ctx="${1:-}" ns="${2:-}" rec json name rns chart crd group g conflicts=() c n e
   [ -n "$ctx" ] && [ -n "$ns" ] || die "usage: own_preflight <kube-context> <namespace>"
   rec="$(_own_read_record "$ctx" "$ns")" || exit 1
 
@@ -149,6 +153,14 @@ own_preflight() {
       fi
     done
   done <<<"$(jq -r '.items[] | [.metadata.name, .spec.group] | @tsv' <<<"$json")"
+
+  for e in "${OWN_CLUSTER_OBJECTS[@]}"; do
+    json="$(kubectl --context "$ctx" get "${e%%/*}" "${e#*/}" --ignore-not-found -o name)" ||
+      die "cannot read $e (context $ctx)"
+    if [ -n "$json" ] && ! _own_recorded "$e" "$rec"; then
+      conflicts+=("$e: exists and the playground did not create it")
+    fi
+  done
 
   [ "${#conflicts[@]}" -eq 0 ] && return 0
   for c in "${conflicts[@]}"; do printf '  %s\n' "$c" >&2; done

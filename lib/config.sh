@@ -63,6 +63,11 @@ config_load() {
   if ! [[ "$GATEWAY_LOCAL_PORT" =~ ^[1-9][0-9]{0,4}$ ]] || [ "$GATEWAY_LOCAL_PORT" -gt 65535 ]; then
     die "config.local.env: GATEWAY_LOCAL_PORT='$GATEWAY_LOCAL_PORT' must be an integer from 1 to 65535"
   fi
+  # NAMESPACE and NAMESPACE-provider (the provider stand-in's namespace, 9
+  # characters longer) must both be DNS labels of at most 63 characters.
+  if ! [[ "$NAMESPACE" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]] || [ "${#NAMESPACE}" -gt 54 ]; then
+    die "config.local.env: NAMESPACE='$NAMESPACE' must be lowercase letters, digits and '-', start and end with a letter or digit, and be at most 54 characters (the provider stand-in uses $NAMESPACE-provider)"
+  fi
 
   # Make unset optional keys explicit so later code can read them under set -u.
   for key in "${CONFIG_KEYS[@]}"; do

@@ -3,7 +3,8 @@
 load helpers
 
 MANAGED='"app.kubernetes.io/managed-by":"kinference-playground"'
-MUTATING='apply|create|install|upgrade|delete|patch|label|annotate'
+# A mutating verb as its own argument (so a name like safe-upgrades.* does not match).
+MUTATING=' (apply|create|install|upgrade|uninstall|delete|patch|label|annotate)( |$)'
 
 setup() { own_setup; }
 

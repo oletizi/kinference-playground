@@ -56,14 +56,6 @@ _install_pins() {
   done
 }
 
-# _install_check_namespace: NAMESPACE must be a DNS label short enough that
-# NAMESPACE-provider is one too.
-_install_check_namespace() {
-  local max=$((63 - ${#OWN_PROVIDER_NS_SUFFIX}))
-  [[ "$NAMESPACE" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]] && [ "${#NAMESPACE}" -le "$max" ] ||
-    die "config.local.env: NAMESPACE='$NAMESPACE' must be lowercase letters, digits and '-', start and end with a letter or digit, and be at most $max characters (the provider stand-in uses $NAMESPACE$OWN_PROVIDER_NS_SUFFIX)"
-}
-
 install_all() {
   local ctx="${1:-}" dir PROVIDER_NAMESPACE COPY
   [ -n "$ctx" ] || die "usage: install_all <kube-context>"
@@ -71,7 +63,7 @@ install_all() {
   need kubectl helm jq curl
   dir="$(_install_demo_dir)"
   _install_pins "$dir"
-  _install_check_namespace
+  # config_load has checked that NAMESPACE leaves room for this suffix.
   PROVIDER_NAMESPACE="$NAMESPACE$OWN_PROVIDER_NS_SUFFIX"
 
   own_preflight "$ctx" "$NAMESPACE"

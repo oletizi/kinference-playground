@@ -54,6 +54,22 @@ load ownership_helpers
   no_mutating_calls
 }
 
+@test "preflight treats an unrecorded Gateway API admission policy or binding as a conflict" {
+  local vap=validatingadmissionpolicies.admissionregistration.k8s.io/safe-upgrades.gateway.networking.k8s.io
+  local vapb=validatingadmissionpolicybindings.admissionregistration.k8s.io/safe-upgrades.gateway.networking.k8s.io
+  reply kubectl "get ${vap%%/*} ${vap#*/} --ignore-not-found -o name" "validatingadmissionpolicy/x"
+  reply kubectl "get ${vapb%%/*} ${vapb#*/} --ignore-not-found -o name" "validatingadmissionpolicybinding/x"
+  releases; crds
+  own 'own_preflight ctx-a kpg'
+  assert_status 1
+  assert_output_has "$vap: exists"
+  assert_output_has "$vapb: exists"
+  no_mutating_calls
+  record "$vap" "$vapb"
+  own 'own_preflight ctx-a kpg'
+  assert_status 0
+}
+
 @test "preflight passes when both playground namespaces are recorded" {
   ns_exists kpg
   ns_exists kpg-provider

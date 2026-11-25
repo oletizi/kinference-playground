@@ -29,10 +29,13 @@
 #      their type; a recorded custom resource whose CRD is already gone is
 #      skipped);
 #   2. Helm releases, newest first (the controllers before their CRD charts);
+#      before each uninstall it repeats the CRD check for every CRD carrying
+#      that release's Helm annotations, since the uninstall may delete them;
 #   3. recorded CRDs;
 #   4. recorded namespaces, NAMESPACE (which holds the record) last,
 # so a failure at any step leaves the record for a rerun. Immediately before
-# each CRD and each namespace delete it repeats that item's check. Objects
+# each release uninstall (its CRDs), CRD delete and namespace delete it
+# repeats that item's check. Objects
 # whose owner was just deleted are removed by Kubernetes garbage collection a
 # little later, so a recheck that still finds refusals looks again, every
 # OWN_GC_POLL_SECONDS (default 2), for up to OWN_GC_WAIT_SECONDS (default 180)
@@ -74,6 +77,10 @@ _own_owner_ok() {
   [ -n "$crd" ] || return 1
   if [ -n "$ns" ]; then entry="$crd/$ns/$name"; else entry="$crd/$name"; fi
   _own_recorded "$entry" "$rec" || return 1
+  # The owner's CRD may already be gone during cleanup (its chart was
+  # uninstalled): then the owner is gone too, which is "not ok", not an error;
+  # a late recheck keeps looking while garbage collection removes the dependent.
+  _own_crd_present "$ctx" "$crd" || return 1
   if [ -n "$ns" ]; then
     json="$(kubectl --context "$ctx" get "$crd" "$name" -n "$ns" --ignore-not-found -o json)"
   else
@@ -146,6 +153,18 @@ _own_custom_resource_type() {
   return 1
 }
 
+# _own_release_crds <ctx> <ns> <release>: print the existing CRDs that carry
+# the Helm annotations of <release> in <ns>, one per line.
+_own_release_crds() {
+  local json
+  json="$(kubectl --context "$1" get crd -o json)" || die "cannot list CRDs (context $1)"
+  jq -e '.items | type == "array"' >/dev/null 2>&1 <<<"$json" ||
+    die "kubectl get crd -o json did not return a CRD list (context $1)"
+  jq -r --arg ns "$2" --arg r "$3" '.items[]
+    | select(.metadata.annotations["meta.helm.sh/release-name"] == $r
+        and .metadata.annotations["meta.helm.sh/release-namespace"] == $ns) | .metadata.name' <<<"$json"
+}
+
 # _own_release_present <ctx> <ns> <name>: true if the Helm release exists.
 _own_release_present() {
   local json
@@ -179,7 +198,7 @@ _own_delete_object() {
 }
 
 own_cleanup() {
-  local ctx="${1:-}" rec e ns name g group refusals="" rels_json i
+  local ctx="${1:-}" rec e ns name g group refusals="" rels_json i crd
   local releases=() others=() namespaces=() crds=() check_crds=() delete_crds=()
   [ -n "$ctx" ] || die "usage: own_cleanup <kube-context>"
   [ -n "${NAMESPACE:-}" ] || die "own_cleanup: NAMESPACE is not set; call config_load first"
@@ -231,6 +250,12 @@ own_cleanup() {
   for ((i = ${#releases[@]} - 1; i >= 0; i--)); do
     ns="${releases[$i]%%/*}"; name="${releases[$i]#*/}"
     _own_release_present "$ctx" "$ns" "$name" || continue
+    # Uninstalling a release deletes the CRDs it templates, and with them
+    # every custom resource of those kinds: recheck them first.
+    for crd in $(_own_release_crds "$ctx" "$ns" "$name"); do
+      refusals="$(_own_late_refusals _own_crd_refusals "$ctx" "$crd" "$rec" "$rels_json")" || exit 1
+      _own_refuse "found just before uninstalling Helm release $name, which would delete CRD $crd; cleanup stopped there and the record is kept. Move or remove those objects, then run cleanup again" "$refusals"
+    done
     helm --kube-context "$ctx" uninstall "$name" -n "$ns" --wait ||
       die "helm uninstall $name -n $ns failed (context $ctx)"
   done

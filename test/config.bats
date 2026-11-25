@@ -168,3 +168,20 @@ lima_cfg() {
   run_cfg
   [ "$status" -eq 0 ] || return 1
 }
+
+@test "NAMESPACE may be 54 characters, room for NAMESPACE-provider" {
+  lima_cfg "NAMESPACE=$(printf 'a%.0s' $(seq 1 54))"
+  run_cfg
+  assert_status 0
+}
+
+@test "NAMESPACE of 55 characters or with invalid characters dies naming it" {
+  local bad
+  for bad in "$(printf 'a%.0s' $(seq 1 55))" My_NS 'a.b' -ns ns- 'with space'; do
+    lima_cfg "NAMESPACE='$bad'"
+    run_cfg
+    assert_status 1 || return 1
+    assert_output_has "NAMESPACE='$bad'" || return 1
+    assert_output_has "at most 54 characters" || return 1
+  done
+}

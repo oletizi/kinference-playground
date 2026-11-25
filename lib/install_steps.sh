@@ -149,7 +149,7 @@ _inst_gateway_api() {
 # version and these values is left alone, so a rerun changes nothing.
 _inst_helm() {
   local ctx="$1" ns="$2" chart="$3" repo="$4" version="$5" values="${6:-}" sha=none desc json vals=()
-  local crds entries=() c
+  local crds entries=() c last
   if [ -n "$values" ]; then
     [ -f "$values" ] || die "values file not found: $values"
     sha="$(_sha256_of "$values")"; vals=(-f "$values")
@@ -167,6 +167,10 @@ _inst_helm() {
     >/dev/null <<<"$json"; then
     log "Helm release $chart ($chart-$version) is already installed; unchanged"
   else
+    if [ "$(jq 'length' <<<"$json")" -gt 0 ]; then
+      last="$(jq -r '.[0] | "status \(.status), chart \(.chart), description \"\(.description)\""' <<<"$json")"
+      log "upgrading Helm release $chart to $chart-$version: its last revision is not the playground's ($last)"
+    fi
     helm --kube-context "$ctx" upgrade --install "$chart" "$repo/$chart" -n "$ns" --version "$version" \
       --description "$desc" ${vals[@]+"${vals[@]}"} --wait --timeout "$(_inst_timeout)s" ||
       die "helm install of release $chart ($repo/$chart $version) in namespace $ns failed or was not ready within $(_inst_timeout)s (context $ctx)"

@@ -116,7 +116,7 @@ setup() {
   done
   inst 'install_all ctx-a'
   assert_status 0
-  refute_log 'upgrade'
+  refute_log ' upgrade '
   assert_output_has "Helm release kinference (kinference-9.9.9-k) is already installed; unchanged"
 }
 
@@ -145,6 +145,7 @@ setup() {
   inst 'install_all ctx-a'
   assert_status 0
   assert_log 'upgrade --install kinference '
+  assert_output_has "upgrading Helm release kinference to kinference-9.9.9-k: its last revision is not the playground's (status deployed, chart kinference-9.9.9-k, description \"kinference-playground kinference-9.9.9-k values-sha256 older\")"
 }
 
 @test "a Gateway API download with the wrong checksum stops before applying it" {
@@ -164,14 +165,6 @@ setup() {
   assert_output_has "kubectl apply of simulator copy-a failed"
   assert_recorded services/kpg/copy-a
   refute_log 'rollout'
-}
-
-@test "a NAMESPACE too long for the provider namespace stops before any cluster call" {
-  inst 'NAMESPACE=a123456789a123456789a123456789a123456789a123456789a12345 install_all ctx-a'
-  assert_status 1
-  assert_output_has "NAMESPACE="
-  assert_output_has "at most 54"
-  assert_eq "" "$(cat "$STUB_CALL_LOG")"
 }
 
 @test "install leaves the caller's traps alone" {
