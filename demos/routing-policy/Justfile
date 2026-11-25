@@ -17,6 +17,14 @@ prereqs:
 cluster-up:
     @bash -c 'source ../../lib/common.sh; source ../../lib/config.sh; source ../../lib/prereqs.sh; source ../../lib/provider.sh; config_load .; prereqs_check; provider_up'
 
+# Install Gateway API, the gateway, Kinference, the simulators and the provider stand-in, and wait until ready
+install:
+    @bash -c 'source ../../lib/common.sh; source ../../lib/config.sh; source ../../lib/prereqs.sh; source ../../lib/provider.sh; source ../../lib/install.sh; config_load .; ctx="$(provider_context)"; kc="$(provider_kubeconfig)"; if [ -n "$kc" ]; then export KUBECONFIG="$kc"; fi; install_all "$ctx"'
+
+# Delete everything install recorded, and nothing else
+uninstall:
+    @bash -c 'source ../../lib/common.sh; source ../../lib/config.sh; source ../../lib/prereqs.sh; source ../../lib/provider.sh; source ../../lib/install.sh; config_load .; ctx="$(provider_context)"; kc="$(provider_kubeconfig)"; if [ -n "$kc" ]; then export KUBECONFIG="$kc"; fi; uninstall_all "$ctx"'
+
 # Delete the playground VM (PROVIDER=existing: deletes nothing)
 cluster-down:
     @bash -c 'source ../../lib/common.sh; source ../../lib/config.sh; source ../../lib/prereqs.sh; source ../../lib/provider.sh; config_load .; provider_down'

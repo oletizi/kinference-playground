@@ -143,7 +143,7 @@ own_preflight() {
 # --- own_record ---
 
 own_record() {
-  local ctx="${1:-}" e rec bad=() manifest
+  local ctx="${1:-}" e rec bad=() manifest added=0
   [ "$#" -ge 2 ] && [ -n "$ctx" ] || die "usage: own_record <kube-context> <entry>..."
   shift
   [ -n "${NAMESPACE:-}" ] || die "own_record: NAMESPACE is not set; call config_load first"
@@ -153,7 +153,10 @@ own_record() {
   for e in "$@"; do
     _own_recorded "$e" "$rec" && continue
     if [ -n "$rec" ]; then rec+=$'\n'"$e"; else rec="$e"; fi
+    added=1
   done
+  # Everything already recorded: leave the ConfigMap untouched.
+  [ "$added" = 1 ] || return 0
   manifest="$(jq -n --arg n "$OWN_RECORD_NAME" --arg ns "$NAMESPACE" --arg m "$OWN_MANAGED_BY" \
     --arg e "$rec"$'\n' '{apiVersion: "v1", kind: "ConfigMap",
       metadata: {name: $n, namespace: $ns, labels: {"app.kubernetes.io/managed-by": $m}},

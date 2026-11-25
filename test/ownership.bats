@@ -124,6 +124,13 @@ load ownership_helpers
   [ "$output" = "kpg kinference-playground-owned kinference-playground" ]
 }
 
+@test "own_record leaves the ConfigMap untouched when every entry is already recorded" {
+  record namespace/kpg helmrelease/kpg/kinference
+  own 'own_record ctx-a helmrelease/kpg/kinference namespace/kpg'
+  [ "$status" -eq 0 ]
+  no_mutating_calls
+}
+
 @test "own_record rejects a malformed entry and writes nothing" {
   own 'own_record ctx-a helmrelease/only-name'
   [ "$status" -eq 1 ]

@@ -1,0 +1,55 @@
+# The gateway and the route to the pool, in NAMESPACE. The gateway is reached
+# only from inside the cluster or through kubectl port-forward to the Service
+# below: no LoadBalancer Service, no Ingress, no public address.
+---
+# The gateway controller provisions a Service named <gateway>-gatewayd of
+# type LoadBalancer unless a Service of that name already exists that it does
+# not manage. This ClusterIP Service takes the name first, so the gateway
+# stays inside the cluster. It must be applied before the Gateway.
+apiVersion: v1
+kind: Service
+metadata:
+  name: kinference-gw-gatewayd
+  namespace: ${NAMESPACE}
+  labels:
+    app.kubernetes.io/managed-by: kinference-playground
+    gateway.networking.k8s.io/gateway-name: kinference-gw
+spec:
+  type: ClusterIP
+  selector:
+    gateway.networking.k8s.io/gateway-name: kinference-gw
+  ports:
+    - {name: http-8080, port: 8080, targetPort: 8080, protocol: TCP}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: kinference-gw
+  namespace: ${NAMESPACE}
+  labels:
+    app.kubernetes.io/managed-by: kinference-playground
+spec:
+  gatewayClassName: buoyant-gateway
+  listeners:
+    - {name: http, protocol: HTTP, port: 8080}
+---
+# OpenAI-style completion requests go to the Kinference pool.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: kinference-route
+  namespace: ${NAMESPACE}
+  labels:
+    app.kubernetes.io/managed-by: kinference-playground
+spec:
+  parentRefs:
+    - {name: kinference-gw, sectionName: http}
+  rules:
+    - matches:
+        - path: {type: PathPrefix, value: /v1/chat/completions}
+      backendRefs:
+        - {kind: InferencePool, group: kinference.buoyant.io, name: inference-pool}
+    - matches:
+        - path: {type: PathPrefix, value: /v1/completions}
+      backendRefs:
+        - {kind: InferencePool, group: kinference.buoyant.io, name: inference-pool}

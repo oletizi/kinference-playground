@@ -1,0 +1,107 @@
+# One simulated model server copy (llm-d-inference-sim). install renders this
+# file twice, with COPY=copy-a and COPY=copy-b, into NAMESPACE.
+# lib/install.sh fills in the placeholders in braces (COPY, NAMESPACE,
+# SIM_IMAGE, MODEL_NAME); the kubelet fills in $(POD_IP) from the container's
+# environment.
+#
+# The timings are simulated and deliberately large; they are not performance
+# figures. With the per-token latency model, time to first token is the
+# prefill overhead plus the uncached prompt tokens times the prefill time per
+# token, so a long prompt whose prefix this copy already holds is answered
+# visibly sooner than a cold one.
+#
+# --max-num-seqs=1: one request runs at a time and the rest wait, so held-open
+# requests raise the queue Kinference reads (vllm:num_requests_waiting).
+#
+# The simulated KV cache is on (16-token blocks), and the copy publishes cache
+# events over ZMQ on port kv-pub, which the copy's InferenceWorkerSet names,
+# with the topic kv@<pod ip>:5557@<model>.
+#
+# Sleep mode (with VLLM_SERVER_DEV_MODE=1) lets POST /sleep then POST
+# /wake_up clear this copy's cache without restarting the pod, so the pool's
+# membership does not change.
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${COPY}
+  namespace: ${NAMESPACE}
+  labels:
+    app.kubernetes.io/name: ${COPY}
+    app.kubernetes.io/component: model-server-copy
+    app.kubernetes.io/managed-by: kinference-playground
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: ${COPY}
+  ports:
+    - {name: http, port: 8000, targetPort: 8000, protocol: TCP}
+    - {name: kv-pub, port: 5557, targetPort: 5557, protocol: TCP}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${COPY}
+  namespace: ${NAMESPACE}
+  labels:
+    app.kubernetes.io/name: ${COPY}
+    app.kubernetes.io/component: model-server-copy
+    app.kubernetes.io/managed-by: kinference-playground
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ${COPY}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ${COPY}
+        app.kubernetes.io/component: model-server-copy
+        app.kubernetes.io/managed-by: kinference-playground
+    spec:
+      containers:
+        - name: sim
+          image: ${SIM_IMAGE}
+          imagePullPolicy: IfNotPresent
+          args:
+            - --model=${MODEL_NAME}
+            - --port=8000
+            - --mode=echo
+            - --max-num-seqs=1
+            - --max-model-len=8192
+            - --latency-calculator=per-token
+            - --prefill-overhead=200ms
+            - --prefill-time-per-token=2ms
+            - --inter-token-latency=100ms
+            - --enable-kvcache
+            - --kv-cache-size=1024
+            - --block-size=16
+            - --zmq-endpoint=tcp://*:5557
+            - --zmq-topic=kv@$(POD_IP):5557@${MODEL_NAME}
+            # Required for Kinference: in its default format the simulator
+            # writes "no parent block" as parent hash 0, which Kinference's
+            # index reads as a real, unknown parent and drops the event. The
+            # vLLM map format writes it as nil, as vLLM does.
+            - --use-vllm-map-event-format
+            - --enable-sleep-mode
+            - --enable-request-id-headers
+            - --log-http
+          env:
+            # The simulator returns POD_NAME in the x-inference-pod response
+            # header, which shows which destination answered a request.
+            - name: POD_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+            - name: POD_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - name: POD_IP
+              valueFrom: {fieldRef: {fieldPath: status.podIP}}
+            - {name: VLLM_SERVER_DEV_MODE, value: "1"}
+          ports:
+            - {containerPort: 8000, name: http, protocol: TCP}
+            - {containerPort: 5557, name: kv-pub, protocol: TCP}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          readinessProbe:
+            httpGet: {path: /health/ready, port: http}
+            periodSeconds: 5

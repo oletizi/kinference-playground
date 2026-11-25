@@ -5,7 +5,10 @@ load helpers
 MANAGED='"app.kubernetes.io/managed-by":"kinference-playground"'
 MUTATING='apply|create|install|upgrade|delete|patch|label|annotate'
 
-setup() {
+setup() { own_setup; }
+
+# own_setup: the stub log and fixtures in a fresh WORK directory.
+own_setup() {
   WORK="$(mktemp -d)"
   export STUB_CALL_LOG="$WORK/calls.log" STUB_FIXTURES="$WORK/fixtures"
   # Late rechecks look once (no waiting for garbage collection) unless a test
