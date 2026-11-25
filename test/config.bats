@@ -138,3 +138,16 @@ lima_cfg() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"KUBE_CONTEXT"* ]]
 }
+
+@test "VM_MEMORY and VM_DISK must be <n>GiB" {
+  for bad in 8 8GB 8gib 0GiB 8.5GiB; do
+    lima_cfg VM_MEMORY=$bad
+    run_cfg
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"VM_MEMORY"* && "$output" == *"GiB"* ]]
+    lima_cfg VM_DISK=$bad
+    run_cfg
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"VM_DISK"* ]]
+  done
+}

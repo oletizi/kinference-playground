@@ -40,8 +40,7 @@ config_load() {
   _config_require PROVIDER
   local required
   case "$PROVIDER" in
-    lima) required=(VM_NAME VM_CPUS VM_MEMORY VM_DISK GATEWAY_LOCAL_PORT NAMESPACE) ;;
-    libvirt) required=(VM_NAME VM_CPUS VM_MEMORY VM_DISK GATEWAY_LOCAL_PORT NAMESPACE) ;;
+    lima|libvirt) required=(VM_NAME VM_CPUS VM_MEMORY VM_DISK GATEWAY_LOCAL_PORT NAMESPACE) ;;
     existing) required=(KUBE_CONTEXT GATEWAY_LOCAL_PORT NAMESPACE) ;;
     *) die "config.local.env: PROVIDER='$PROVIDER' is not valid; use one of: lima, libvirt, existing" ;;
   esac
@@ -51,6 +50,11 @@ config_load() {
 
   if [ -n "${VM_CPUS+x}" ] && [ "$PROVIDER" != existing ]; then
     [[ "$VM_CPUS" =~ ^[1-9][0-9]*$ ]] || die "config.local.env: VM_CPUS='$VM_CPUS' must be a positive integer"
+  fi
+  if [ "$PROVIDER" != existing ]; then
+    for key in VM_MEMORY VM_DISK; do
+      [[ "${!key}" =~ ^[1-9][0-9]*GiB$ ]] || die "config.local.env: $key='${!key}' must look like 8GiB (a positive whole number followed by GiB)"
+    done
   fi
   if ! [[ "$GATEWAY_LOCAL_PORT" =~ ^[1-9][0-9]{0,4}$ ]] || [ "$GATEWAY_LOCAL_PORT" -gt 65535 ]; then
     die "config.local.env: GATEWAY_LOCAL_PORT='$GATEWAY_LOCAL_PORT' must be an integer from 1 to 65535"
