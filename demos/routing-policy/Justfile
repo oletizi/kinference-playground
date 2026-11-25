@@ -21,8 +21,9 @@ cluster-up:
 install:
     @bash -c 'source ../../lib/common.sh; source ../../lib/config.sh; source ../../lib/prereqs.sh; source ../../lib/provider.sh; source ../../lib/install.sh; config_load .; ctx="$(provider_context)" || exit 1; kc="$(provider_kubeconfig)" || exit 1; if [ -n "$kc" ]; then export KUBECONFIG="$kc"; fi; install_all "$ctx"'
 
-# Check a policy file with kinfctl, alone and then against the installed pool; prints kinfctl's own output.
-# Exit 0 ok, 1 kinfctl findings, 2 kinfctl could not check the input, 3 the playground's own error (the highest wins)
+# Exit 0 ok, 1 kinfctl findings, 2 kinfctl could not check the input, 3 the playground's own error (the highest wins).
+# (just --list shows only the comment line directly above a recipe.)
+# Check a policy file with kinfctl, alone and then against the installed pool; prints kinfctl's own output
 policy-check FILE="policies/listing-1.yaml":
     @bash -c 'source ../../lib/common.sh; source ../../lib/config.sh; source ../../lib/prereqs.sh; source ../../lib/provider.sh; source ../../lib/policy.sh; config_load .; ctx="$(provider_context)" || exit 1; kc="$(provider_kubeconfig)" || exit 1; if [ -n "$kc" ]; then export KUBECONFIG="$kc"; fi; rc=0; r=0; log "kinfctl check $1, the policy alone:"; policy_check "$1" || rc=$?; log "kinfctl check $1, against pool $POLICY_POOL in context $ctx:"; policy_check "$1" "$ctx" || r=$?; if [ "$r" -gt "$rc" ]; then rc=$r; fi; exit "$rc"' policy-check "{{FILE}}"
 
@@ -34,8 +35,8 @@ policy-apply FILE="policies/listing-1.yaml":
 status:
     @bash -c 'source ../../lib/common.sh; source ../../lib/config.sh; source ../../lib/prereqs.sh; source ../../lib/provider.sh; source ../../lib/policy.sh; source ../../lib/status.sh; config_load .; ctx="$(provider_context)" || exit 1; kc="$(provider_kubeconfig)" || exit 1; if [ -n "$kc" ]; then export KUBECONFIG="$kc"; fi; status_print "$ctx"' status
 
-# Run one scenario (busy-copies, cache-vs-load or broken-policy) and print its report.
-# Exit 0 only when every required check passed; capability findings never change it
+# Exit 0 only when every required check passed; capability findings never change it.
+# Run one scenario (busy-copies, cache-vs-load or broken-policy) and print its report
 run SCENARIO="":
     @bash -c 'source ../../lib/common.sh; source ../../lib/config.sh; source ../../lib/prereqs.sh; source ../../lib/provider.sh; source ../../lib/scenario_run.sh; scn_check_name "$1"; config_load .; ctx="$(provider_context)" || exit 1; kc="$(provider_kubeconfig)" || exit 1; if [ -n "$kc" ]; then export KUBECONFIG="$kc"; fi; exec bash "scenarios/$1.sh" "$ctx"' run "{{SCENARIO}}"
 
