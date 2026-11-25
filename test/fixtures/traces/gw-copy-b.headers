@@ -1,0 +1,6 @@
+HTTP/1.1 200 OK
+content-type: text/event-stream
+x-inference-pod: copy-b-8467758b48-m8wbw
+x-inference-port: 8000
+x-inference-namespace: kpg
+
