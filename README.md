@@ -23,7 +23,7 @@ performance figure.
 ```bash
 just demos                    # list demos
 just demo routing-policy <target>   # run a demo target
-just test                     # run the test suite (needs bats)
+just test                     # run the test suite (needs bats, jq and python3)
 ```
 
 Each demo is self-contained under `demos/<name>/` with its own README. Local settings go

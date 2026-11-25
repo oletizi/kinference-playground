@@ -104,6 +104,12 @@ classify() {
   assert_eq fail "$output"
 }
 
+@test "check_result: a 403 whose body named no rule is inconclusive, not a policy failure" {
+  fnd "check_result refused:sensitive-workloads-stay-local '$(trace refused-unparsed)' settled"
+  assert_status 0
+  assert_eq inconclusive "$output"
+}
+
 @test "check_result stops on an expectation or settle state it does not know" {
   fnd "check_result somewhere '$(trace copy-a)' settled"
   assert_status 1

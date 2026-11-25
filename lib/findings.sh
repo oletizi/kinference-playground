@@ -12,7 +12,8 @@
 #       probe: settled, changed, timeout, or none for a step with no queue
 #       precondition. changed or timeout is inconclusive whatever happened:
 #       the step did not test what it meant to. A destination without
-#       evidence (unknown) is inconclusive, never a pass.
+#       evidence (unknown) is inconclusive, never a pass; so is a 403 whose
+#       body named no rule we could parse, for a refused:<rule> expectation.
 #
 #   classify_cache_finding <step1-json> <step2-json> <membership-unchanged:yes|no> <preconditions:verified|unverified>
 #       The "cache steered the choice" capability finding (cache-vs-load
@@ -50,9 +51,16 @@ check_result() {
 
   case "$expect" in
     refused:*)
-      # A 403 that names the expected rule; a 403 naming nothing or another
-      # rule, or a served request, is not that refusal.
-      if [ "$status" = 403 ] && [ "$rule" = "${expect#refused:}" ]; then echo pass; else echo fail; fi
+      # A 403 that names the expected rule passes; a 403 naming another rule,
+      # or a served request, fails. A 403 whose body named no rule we could
+      # read is inconclusive: the evidence did not parse (send logs the body).
+      if [ "$status" = 403 ] && [ "$rule" = "${expect#refused:}" ]; then
+        echo pass
+      elif [ "$status" = 403 ] && [ -z "$rule" ]; then
+        echo inconclusive
+      else
+        echo fail
+      fi
       return 0 ;;
   esac
   if [ "$status" != 200 ]; then echo fail; return 0; fi

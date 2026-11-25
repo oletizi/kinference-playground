@@ -4,21 +4,28 @@
 # (after lib/common.sh and lib/config.sh, with config_load done and the demo's
 # pins.env sourced for MODEL_NAME); do not execute. Check results and the
 # cache finding are in lib/findings.sh; busy, queue, warm and reset are in
-# lib/scenario_measure.sh, sourced from here.
+# lib/scenario_measure.sh, and the idle wait and the provider stand-in's log
+# check in lib/scenario_checks.sh, both sourced from here.
 #
 #   gw_open <ctx>      port-forwards, from 127.0.0.1: the gateway on
-#                      GATEWAY_LOCAL_PORT, and each copy's Service and
-#                      Kinference's admin port on ports kubectl picks. Dies
-#                      naming GATEWAY_LOCAL_PORT and the port if it is taken.
+#                      GATEWAY_LOCAL_PORT, and each copy's Service, the
+#                      provider stand-in's Service and Kinference's admin port
+#                      on ports kubectl picks. Dies naming GATEWAY_LOCAL_PORT
+#                      and the port if it is taken.
 #   gw_close           stop every forward and held request (scn_cleanup)
 #   send <id> <tenant> <prompt-file>
 #                      one request through the gateway; prints one JSON line
-#                      {id, request_id, status, destination, rule, pod}
+#                      {id, request_id, status, destination, rule, pod}.
+#                      With SCN_EVIDENCE_DIR set, each response's headers and
+#                      body are kept there as <request-id>.headers and .body.
 #   report_line <step> <expect> <actual-json> <explanation> <source>
-#                      one report line; <source> is kinference (Kinference
-#                      itself reported it, e.g. the rule a 403 names) or
-#                      policy-reading (our reading of the policy, printed
-#                      after "per the policy:")
+#                      one report line. <source> policy-reading prints the
+#                      explanation after "per the policy:". <source>
+#                      kinference is accepted only for a 403 whose body named
+#                      a rule: the library writes "Kinference reported: ..."
+#                      from that rule itself, and any explanation follows as
+#                      "(per the policy: ...)". Kinference gives no reason on
+#                      a 200, so nothing else may be labelled as its report.
 #   scn_cleanup        stop everything this library started; never fails
 #
 # Processes and traps: the scenario runner owns the traps. gw_open and
@@ -60,12 +67,19 @@ source "$_SCN_LIB/ownership.sh"
 : "${SCN_BUSY_MAX_TOKENS:=300}"
 # A held request gives up after this long if nothing stops it.
 : "${SCN_BUSY_REQUEST_MAX_SECONDS:=900}"
-# Waits for the queue signal: to settle busy, to settle idle, and to drain
-# after the load stops (stopping clients does not cancel queued work;
-# draining took about 105 s in Task 1).
+# Waits for the queue signal (wait_queue_settled): to settle above the
+# threshold, to settle at or below it, and to drain below it after the load
+# stops (stopping clients does not cancel queued work; draining took about
+# 105 s in Task 1).
 : "${SCN_BUSY_SETTLE_TIMEOUT:=180}"
-: "${SCN_IDLE_SETTLE_TIMEOUT:=180}"
+: "${SCN_BELOW_SETTLE_TIMEOUT:=180}"
 : "${SCN_DRAIN_TIMEOUT:=600}"
+# wait_idle: the wait for a copy to be truly idle (nothing waiting or running
+# on the copy, Kinference's mean 0); as long as a drain may take.
+: "${SCN_IDLE_TIMEOUT:=600}"
+# provider_saw: the pause after the marker request before reading the
+# provider stand-in's log.
+: "${SCN_PROVIDER_LOG_SECONDS:=2}"
 # WARM_METHOD and CACHE_RESET_METHOD: the simulators' KV block size, the
 # warm request's max_tokens, and the wait for Kinference's index gauges
 # (refreshed at most every 10 s).
@@ -87,6 +101,7 @@ SCN_COPY_PORT=8000
 SCN_ADMIN_SERVICE=kinference
 SCN_ADMIN_PORT=9001
 SCN_TENANT_HEADER="x-tenant"
+SCN_PROVIDER_SERVICE=provider-standin
 SCN_PROVIDER_POD_PREFIX=provider-standin-
 
 # ---- State (this shell only).
@@ -188,9 +203,11 @@ gw_open() {
     _scn_forward "$c" "$NAMESPACE" "$c" "$SCN_COPY_PORT" ||
       die "gw_open: kubectl could not forward to svc/$c in namespace $NAMESPACE (context $ctx): $_SCN_FWD_ERR"
   done
+  _scn_forward provider "$NAMESPACE$OWN_PROVIDER_NS_SUFFIX" "$SCN_PROVIDER_SERVICE" "$SCN_COPY_PORT" ||
+    die "gw_open: kubectl could not forward to svc/$SCN_PROVIDER_SERVICE in namespace $NAMESPACE$OWN_PROVIDER_NS_SUFFIX (context $ctx): $_SCN_FWD_ERR"
   _scn_forward admin "$NAMESPACE" "$SCN_ADMIN_SERVICE" "$SCN_ADMIN_PORT" ||
     die "gw_open: kubectl could not forward to Kinference's admin port (svc/$SCN_ADMIN_SERVICE:$SCN_ADMIN_PORT in namespace $NAMESPACE, context $ctx): $_SCN_FWD_ERR"
-  log "gateway on 127.0.0.1:$p (GATEWAY_LOCAL_PORT); copy-a, copy-b and Kinference's admin port forwarded (context $ctx)"
+  log "gateway on 127.0.0.1:$p (GATEWAY_LOCAL_PORT); copy-a, copy-b, the provider stand-in and Kinference's admin port forwarded (context $ctx)"
 }
 
 # _scn_model: MODEL_NAME, or die.
@@ -262,8 +279,18 @@ send() {
       # by rule `<rule>` (onEmpty: Reject)". It covers every destination.
       # shellcheck disable=SC2016 # the backticks are literal
       rule="$(sed -n 's/.*excluded by rule `\([^`]*\)`.*/\1/p' "$out.body" | head -n 1)"
-      if [ -n "$rule" ]; then dest=none; fi ;;
+      if [ -n "$rule" ]; then
+        dest=none
+      else
+        log "send $id: the 403 body for $rid does not match Kinference's recorded refusal shape; body: $(head -c 300 "$out.body" | tr '\n' ' ')"
+      fi ;;
   esac
+  if [ -n "${SCN_EVIDENCE_DIR:-}" ]; then
+    if ! { mkdir -p "$SCN_EVIDENCE_DIR" && cp "$out.headers" "$SCN_EVIDENCE_DIR/$rid.headers" &&
+      cp "$out.body" "$SCN_EVIDENCE_DIR/$rid.body"; }; then
+      die "send: cannot keep the evidence for $rid in SCN_EVIDENCE_DIR=$SCN_EVIDENCE_DIR"
+    fi
+  fi
   log "send $id: request $rid, HTTP $code, x-inference-pod '${pod}', destination $dest${rule:+, rule $rule}"
   jq -nc --arg id "$id" --arg rid "$rid" --argjson s "$code" --arg d "$dest" --arg r "$rule" --arg p "$pod" \
     '{id: $id, request_id: $rid, status: $s, destination: $d, rule: $r, pod: $p}' ||
@@ -271,19 +298,25 @@ send() {
 }
 
 report_line() {
-  local label dest status rule got
+  local why dest status rule got
   [ "$#" -eq 5 ] || die "usage: report_line <step> <expect> <actual-json> <explanation> <source>"
-  case "$5" in
-    kinference) label="Kinference reported:" ;;
-    policy-reading) label="per the policy:" ;;
-    *) die "report_line: source must be kinference or policy-reading, not '$5'" ;;
-  esac
+  case "$5" in kinference|policy-reading) ;; *) die "report_line: source must be kinference or policy-reading, not '$5'" ;; esac
   dest="$(jq -er '.destination' <<<"$3" 2>/dev/null)" || die "report_line: '$3' is not a send result"
   status="$(jq -er '.status' <<<"$3")" || die "report_line: '$3' has no status"
   rule="$(jq -r '.rule // ""' <<<"$3")" || die "report_line: cannot read the rule of '$3'"
   got="$dest (HTTP $status${rule:+, rule $rule})"
-  printf 'step %s: expected %s; got %s; %s %s\n' "$1" "$2" "$got" "$label" "$4"
+  if [ "$5" = kinference ]; then
+    # Only a refusal naming a rule carries Kinference's own reason.
+    [ "$status" = 403 ] && [ -n "$rule" ] ||
+      die "report_line step $1: source kinference needs a 403 whose body named a rule; this result is HTTP $status with rule '$rule', so Kinference reported no reason"
+    why="Kinference reported: every candidate was excluded by rule \`$rule\`${4:+ (per the policy: $4)}"
+  else
+    why="per the policy: $4"
+  fi
+  printf 'step %s: expected %s; got %s; %s\n' "$1" "$2" "$got" "$why"
 }
 
 # shellcheck source=lib/scenario_measure.sh
 source "$_SCN_LIB/scenario_measure.sh"
+# shellcheck source=lib/scenario_checks.sh
+source "$_SCN_LIB/scenario_checks.sh"

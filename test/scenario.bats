@@ -6,6 +6,7 @@ load scenario_helpers
 RUNNER="trap scn_cleanup EXIT"
 
 @test "gw_open dies naming GATEWAY_LOCAL_PORT and the port when a listener holds it" {
+  command -v python3 > /dev/null || { echo "this test needs python3 to hold a real listener on a port (bash cannot listen)" >&2; return 1; }
   GW_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
   python3 -c 'import socket, sys, time
 s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -32,10 +33,11 @@ s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(64); time.sleep(60)' "$GW_PORT
   assert_output_has "address already in use"
 }
 
-@test "gw_open forwards the gateway, both copies and Kinference's admin port" {
-  scn "$RUNNER; gw_open ctx-a; echo gw=\$(_scn_port gateway) a=\$(_scn_port copy-a) admin=\$(_scn_port admin)"
+@test "gw_open forwards the gateway, both copies, the provider stand-in and Kinference's admin port" {
+  scn "$RUNNER; gw_open ctx-a; echo gw=\$(_scn_port gateway) a=\$(_scn_port copy-a) p=\$(_scn_port provider) admin=\$(_scn_port admin)"
   assert_status 0
-  assert_output_has "gw=18080 a=41001 admin=49001"
+  assert_output_has "gw=18080 a=41001 p=41003 admin=49001"
+  assert_log "-n kpg-provider port-forward --address 127\.0\.0\.1 svc/provider-standin :8000"
   assert_log "port-forward --address 127\.0\.0\.1 svc/kinference-gw-gatewayd 18080:8080"
   assert_log "-n kpg port-forward --address 127\.0\.0\.1 svc/copy-b :8000"
   assert_log "-n kpg port-forward --address 127\.0\.0\.1 svc/kinference :9001"
@@ -59,7 +61,7 @@ s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(64); time.sleep(60)' "$GW_PORT
   scn "$RUNNER; gw_open ctx-a; hold_busy copy-a 3; stub-held 3; die 'scenario step failed'"
   assert_status 1
   assert_output_has "scenario step failed"
-  assert_eq 4 "$(grep -c . "$STUB_PF_PIDS")"
+  assert_eq 5 "$(grep -c . "$STUB_PF_PIDS")"
   assert_eq 3 "$(grep -c . "$STUB_HOLD_PIDS")"
   all_dead "$STUB_PF_PIDS"
   all_dead "$STUB_HOLD_PIDS"
@@ -130,6 +132,27 @@ s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(64); time.sleep(60)' "$GW_PORT
   assert_eq unknown "$(jq -r .destination <<<"${lines[${#lines[@]}-1]}")"
 }
 
+@test "send: a 403 whose body names no rule is logged with its body and stays unknown" {
+  answer_headers POST 127.0.0.1:18080/v1/chat/completions "HTTP/1.1 403 Forbidden"
+  answer POST 127.0.0.1:18080/v1/chat/completions "forbidden by some other wording"
+  scn "$RUNNER; gw_open ctx-a; send s research '$WORK/prompt.txt'"
+  assert_status 0
+  assert_eq unknown "$(jq -r .destination <<<"${lines[${#lines[@]}-1]}")"
+  assert_output_has "does not match Kinference's recorded refusal shape"
+  assert_output_has "forbidden by some other wording"
+}
+
+@test "send: with SCN_EVIDENCE_DIR set, each response's headers and body are kept" {
+  answer_file POST 127.0.0.1:18080/v1/chat/completions "$TRACES/gw-refused.body" "$TRACES/gw-refused.headers"
+  scn "$RUNNER; gw_open ctx-a; SCN_EVIDENCE_DIR='$WORK/evidence'; send step-3 research '$WORK/prompt.txt'"
+  assert_status 0
+  local rid
+  rid="$(jq -r .request_id <<<"${lines[${#lines[@]}-1]}")"
+  assert_file "$WORK/evidence/$rid.headers"
+  assert_file "$WORK/evidence/$rid.body"
+  assert_eq "$(cat "$TRACES/gw-refused.body")" "$(cat "$WORK/evidence/$rid.body")"
+}
+
 @test "send: the provider stand-in is recognised by its pod name and namespace" {
   answer_headers POST 127.0.0.1:18080/v1/chat/completions "HTTP/1.1 200 OK" "x-inference-pod: provider-standin-654899f8c-jrg5z" "x-inference-namespace: kpg-provider"
   scn "$RUNNER; gw_open ctx-a; send s research '$WORK/prompt.txt'"
@@ -151,12 +174,29 @@ s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(64); time.sleep(60)' "$GW_PORT
   assert_output_has "per the policy: copy-a had more than 2 queued prompts"
   assert_output_has "expected copy-b"
   assert_output_has "got copy-b (HTTP 200)"
-  scn "report_line 3 refused:sensitive-workloads-stay-local '$(cat "$TRACES/send-refused.json")' 'the 403 body names the rule' kinference"
+  scn "report_line 3 refused:sensitive-workloads-stay-local '$(cat "$TRACES/send-refused.json")' '' kinference"
   assert_status 0
   assert_output_lacks "per the policy:"
-  assert_output_has "Kinference reported: the 403 body names the rule"
+  assert_output_has "Kinference reported: every candidate was excluded by rule \`sensitive-workloads-stay-local\`"
   assert_output_has "rule sensitive-workloads-stay-local"
   scn "report_line 3 local '$(cat "$TRACES/send-copy-a.json")' because guess"
   assert_status 1
   assert_output_has "source must be kinference or policy-reading"
+}
+
+@test "report_line: Kinference's clause comes from the 403's rule; caller text stays a policy reading" {
+  scn "report_line 3 refused:sensitive-workloads-stay-local '$(cat "$TRACES/send-refused.json")' 'both copies had more than 2 queued prompts' kinference"
+  assert_status 0
+  assert_output_has "Kinference reported: every candidate was excluded by rule \`sensitive-workloads-stay-local\` (per the policy: both copies had more than 2 queued prompts)"
+}
+
+@test "report_line: a kinference line for a served request stops the run" {
+  scn "report_line 2 copy-b '$(cat "$TRACES/send-copy-b.json")' 'it avoided the busy copy' kinference; echo still-running"
+  assert_status 1
+  assert_output_has "source kinference needs a 403 whose body named a rule"
+  assert_output_lacks "Kinference reported:"
+  assert_output_lacks "still-running"
+  scn "report_line 3 refused:x '$(cat "$TRACES/send-refused-unparsed.json")' '' kinference"
+  assert_status 1
+  assert_output_has "Kinference reported no reason"
 }
