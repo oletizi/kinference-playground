@@ -7,6 +7,8 @@ GOOD_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 POOL=inferencepools.kinference.buoyant.io
 APPLY='apply -f - -o name'
 SSA='apply --server-side --field-manager=kinference-playground -f - -o name'
+SSA_DRY='apply --server-side --field-manager=kinference-playground --dry-run=server -f - -o name'
+GWAPI_DIFF='diff --server-side --field-manager=kinference-playground -f -'
 
 setup_install() {
   DEMO="$WORK/demo"
@@ -55,9 +57,14 @@ cluster_crds() {
 
 # applies: what kubectl apply -o name reports, call by call, in install order.
 applies() {
-  reply kubectl "$SSA" "$(printf '%s\n' customresourcedefinition.apiextensions.k8s.io/httproutes.gateway.networking.k8s.io \
+  local gwapi
+  gwapi="$(printf '%s\n' customresourcedefinition.apiextensions.k8s.io/httproutes.gateway.networking.k8s.io \
     validatingadmissionpolicy.admissionregistration.k8s.io/safe-upgrades.gateway.networking.k8s.io \
     validatingadmissionpolicybinding.admissionregistration.k8s.io/safe-upgrades.gateway.networking.k8s.io)"
+  # kubectl diff finds changes (a first install) unless a test says otherwise.
+  reply_rc kubectl "$GWAPI_DIFF" 1
+  reply kubectl "$SSA" "$gwapi"
+  reply kubectl "$SSA_DRY" "$gwapi"
   reply_nth 1 kubectl "$APPLY" namespace/kpg
   reply_nth 2 kubectl "$APPLY" namespace/kpg-provider
   reply_nth 3 kubectl "$APPLY" "$(printf '%s\n' service/kinference-gw-gatewayd \

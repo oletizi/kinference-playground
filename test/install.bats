@@ -120,6 +120,24 @@ setup() {
   assert_output_has "Helm release kinference (kinference-9.9.9-k) is already installed; unchanged"
 }
 
+@test "Gateway API CRDs already applied unchanged are not applied again, but stay recorded" {
+  reply_rc kubectl "$GWAPI_DIFF" 0
+  inst 'install_all ctx-a'
+  assert_status 0
+  refute_log 'apply --server-side --field-manager=kinference-playground -f -'
+  assert_log 'apply --server-side --field-manager=kinference-playground --dry-run=server -f - -o name'
+  assert_recorded crd/httproutes.gateway.networking.k8s.io \
+    validatingadmissionpolicies.admissionregistration.k8s.io/safe-upgrades.gateway.networking.k8s.io
+}
+
+@test "a failing Gateway API diff stops the install" {
+  reply_rc kubectl "$GWAPI_DIFF" 2
+  inst 'install_all ctx-a'
+  assert_status 1
+  assert_output_has "kubectl diff of the Gateway API standard-install.yaml failed"
+  refute_log 'server-side --field-manager=kinference-playground (--dry-run=server )?-f - -o name'
+}
+
 @test "a release with other values is upgraded" {
   reply helm "list -n kpg -a -o json" '[{"name":"kinference"}]'
   reply helm "history kinference -n kpg --max 1 -o json" \

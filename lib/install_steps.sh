@@ -84,7 +84,11 @@ _inst_entry() {
 _inst_apply() {
   local ctx="$1" ns="$2" what="$3" mode="${4:-}" out rc=0 crds line e entries=()
   local args=(apply -f - -o name)
-  [ "$mode" = server-side ] && args=(apply --server-side "--field-manager=$INSTALL_FIELD_MANAGER" -f - -o name)
+  case "$mode" in
+    server-side) args=(apply --server-side "--field-manager=$INSTALL_FIELD_MANAGER" -f - -o name) ;;
+    # Changes nothing; reports the objects so they can be recorded.
+    server-dry-run) args=(apply --server-side "--field-manager=$INSTALL_FIELD_MANAGER" --dry-run=server -f - -o name) ;;
+  esac
   out="$(kubectl --context "$ctx" "${args[@]}")" || rc=$?
   if [ -n "$out" ]; then
     crds="$(kubectl --context "$ctx" get crd -o json)" || die "cannot list CRDs (context $ctx)"
@@ -112,7 +116,7 @@ _inst_namespace() {
 # Gateway API standard-install.yaml, then apply it server-side (its CRDs are
 # too large for a client-side apply).
 _inst_gateway_api() {
-  local ctx="$1" dir="$2/gateway-api" file url tmp got
+  local ctx="$1" dir="$2/gateway-api" file url tmp got rc
   file="$dir/standard-install-v$GWAPI_VERSION.yaml"
   url="https://github.com/kubernetes-sigs/gateway-api/releases/download/v$GWAPI_VERSION/standard-install.yaml"
   if [ ! -f "$file" ] || [ "$(_sha256_of "$file")" != "$GWAPI_STANDARD_INSTALL_SHA256" ]; then
@@ -126,7 +130,17 @@ _inst_gateway_api() {
     fi
     mv "$tmp" "$file"
   fi
-  _inst_apply "$ctx" "" "Gateway API v$GWAPI_VERSION standard-install.yaml" server-side <"$file"
+  # A repeated server-side apply of identical content still rewrites one
+  # object's managed fields, so apply only when kubectl diff finds a change
+  # (exit 0: none, 1: some, other: error).
+  rc=0
+  kubectl --context "$ctx" diff --server-side "--field-manager=$INSTALL_FIELD_MANAGER" -f - <"$file" >/dev/null || rc=$?
+  case "$rc" in
+    0) _inst_apply "$ctx" "" "Gateway API v$GWAPI_VERSION standard-install.yaml (already applied; unchanged)" \
+         server-dry-run <"$file" ;;
+    1) _inst_apply "$ctx" "" "Gateway API v$GWAPI_VERSION standard-install.yaml" server-side <"$file" ;;
+    *) die "kubectl diff of the Gateway API standard-install.yaml failed (context $ctx)" ;;
+  esac
 }
 
 # _inst_helm <ctx> <ns> <chart> <repo> <version> [<values-file>]: install the
