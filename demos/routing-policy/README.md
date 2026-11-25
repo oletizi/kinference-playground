@@ -61,9 +61,13 @@ For every provider you also need `just`, `kubectl`, `helm` (version 3 or 4), `jq
 and checked against a pinned sha256. Releases exist only for darwin-arm64, linux-amd64
 and linux-arm64, so Intel Macs are not supported.
 
+**libvirt.** The machine that runs libvirt (this one, or the remote host) needs an
+`osinfo-db` new enough for `--os-variant ubuntu24.04`. Check it there with
+`virt-install --osinfo list | grep -w ubuntu24.04`, which prints a line naming it when it
+is known.
+
 **libvirt on a remote host.** Set `LIBVIRT_HOST=user@host` with key-based SSH login. The
-tools and `/dev/kvm` must be on that host, and its `osinfo-db` must be new enough for
-`--os-variant ubuntu24.04` (check with `osinfo-query os short-id=ubuntu24.04` on the host).
+tools and `/dev/kvm` must be on that host.
 
 **existing.** The cluster must be dedicated to this demo and disposable, with no other
 Kinference, gateway or Gateway API installation. `install` checks first, lists every
