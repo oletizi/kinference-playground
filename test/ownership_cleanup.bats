@@ -1,8 +1,12 @@
 load ownership_helpers
 
+# Every assertion stands on its own line: under bats only the last command of
+# an && list, and no mid-test "! cmd", can fail a test (use refute_log).
+
 TYPES=(configmaps secrets serviceaccounts deployments.apps replicasets.apps pods events services endpoints)
 IPOL=inferencepolicies.kinference.buoyant.io
 HELM_ANN='"meta.helm.sh/release-name":"kinference","meta.helm.sh/release-namespace":"kpg"'
+PRESENT_CRDS=()
 
 # empty_namespace <ns>: api-resources lists TYPES and the namespace holds nothing.
 empty_namespace() {
@@ -14,17 +18,26 @@ empty_namespace() {
 # objects <ns> <type> <items-json>: the namespace holds these objects of <type>.
 objects() { reply kubectl "get $2 -n $1 -o json" "{\"items\":$3}"; }
 
-# crd_present <crd> [<items-json>]: the CRD exists with these custom resources.
+# crd_present <crd> [<items-json>]: the CRD exists (listed by get crd) with these
+# custom resources.
 crd_present() {
+  PRESENT_CRDS+=("$1")
+  crds "${PRESENT_CRDS[@]}"
   reply kubectl "get crd $1 --ignore-not-found -o name" "customresourcedefinition.apiextensions.k8s.io/$1"
   reply kubectl "get $1 -A -o json" "{\"items\":${2:-[]}}"
 }
 
 helm_in_kpg() { reply helm "list -n kpg -a -o json" '[{"name":"kinference","namespace":"kpg"}]'; }
 
-line_of() { grep -n -E -- "$1" "$STUB_CALL_LOG" | head -1 | cut -d: -f1; }
+# line_of <regex>: line number of the first matching call; fails if none.
+line_of() {
+  local n
+  n="$(grep -n -E -- "$1" "$STUB_CALL_LOG" | head -1 | cut -d: -f1)"
+  [ -n "$n" ] || { echo "no call matching: $1" >&2; return 1; }
+  echo "$n"
+}
 
-@test "cleanup deletes in order: releases, other objects, namespaces, CRDs last" {
+@test "cleanup deletes in order: releases, other objects, CRDs, namespaces" {
   record "$IPOL/kpg/p1" crd/$IPOL namespace/kpg deployments.apps/kpg/sim helmrelease/kpg/kinference
   empty_namespace kpg
   helm_in_kpg
@@ -35,12 +48,25 @@ line_of() { grep -n -E -- "$1" "$STUB_CALL_LOG" | head -1 | cut -d: -f1; }
   rel="$(line_of '^helm --kube-context ctx-a uninstall kinference -n kpg')"
   obj="$(line_of '^kubectl --context ctx-a delete deployments.apps sim -n kpg')"
   cr="$(line_of "^kubectl --context ctx-a delete $IPOL p1 -n kpg")"
-  ns="$(line_of '^kubectl --context ctx-a delete namespace kpg')"
   crd="$(line_of "^kubectl --context ctx-a delete crd $IPOL")"
-  [ -n "$rel" ] && [ -n "$obj" ] && [ -n "$cr" ] && [ -n "$ns" ] && [ -n "$crd" ]
-  [ "$rel" -lt "$obj" ] && [ "$rel" -lt "$cr" ]
-  [ "$obj" -lt "$ns" ] && [ "$cr" -lt "$ns" ]
-  [ "$ns" -lt "$crd" ]
+  ns="$(line_of '^kubectl --context ctx-a delete namespace kpg')"
+  [ "$rel" -lt "$obj" ]
+  [ "$rel" -lt "$cr" ]
+  [ "$obj" -lt "$crd" ]
+  [ "$cr" -lt "$crd" ]
+  [ "$crd" -lt "$ns" ]
+}
+
+@test "cleanup deletes the namespace holding the record last" {
+  record namespace/kpg namespace/kpg-extra
+  empty_namespace kpg
+  empty_namespace kpg-extra
+  own 'own_cleanup ctx-a'
+  [ "$status" -eq 0 ]
+  local extra own_ns
+  extra="$(line_of 'delete namespace kpg-extra')"
+  own_ns="$(line_of 'delete namespace kpg ')"
+  [ "$extra" -lt "$own_ns" ]
 }
 
 @test "cleanup refuses a namespace holding an unlabelled Deployment and deletes nothing" {
@@ -52,7 +78,8 @@ line_of() { grep -n -E -- "$1" "$STUB_CALL_LOG" | head -1 | cut -d: -f1; }
   [ "$status" -ne 0 ]
   [[ "$output" == *"namespace/kpg"* ]]
   [[ "$output" == *"deployments.apps/readers-app"* ]]
-  ! grep -E 'delete|uninstall' "$STUB_CALL_LOG"
+  [[ "$output" == *"Nothing was deleted"* ]]
+  refute_log 'delete|uninstall'
 }
 
 @test "cleanup honours the namespace exception list" {
@@ -72,7 +99,7 @@ line_of() { grep -n -E -- "$1" "$STUB_CALL_LOG" | head -1 | cut -d: -f1; }
   objects kpg endpoints '[{"metadata":{"name":"kinference","uid":"ep1"}}]'
   own 'own_cleanup ctx-a'
   [ "$status" -eq 0 ]
-  grep -q 'delete namespace kpg' "$STUB_CALL_LOG"
+  line_of 'delete namespace kpg'
 }
 
 @test "cleanup refuses objects of an unrecorded Helm release and endpoints of a foreign Service" {
@@ -89,7 +116,7 @@ line_of() { grep -n -E -- "$1" "$STUB_CALL_LOG" | head -1 | cut -d: -f1; }
   [[ "$output" == *"pods/stray"* ]]
   [[ "$output" == *"services/readers-svc"* ]]
   [[ "$output" == *"endpoints/readers-svc"* ]]
-  ! grep -E 'delete|uninstall' "$STUB_CALL_LOG"
+  refute_log 'delete|uninstall'
 }
 
 @test "cleanup refuses to delete a CRD that has an unrecorded custom resource" {
@@ -100,8 +127,27 @@ line_of() { grep -n -E -- "$1" "$STUB_CALL_LOG" | head -1 | cut -d: -f1; }
   [ "$status" -ne 0 ]
   [[ "$output" == *"crd/$IPOL"* ]]
   [[ "$output" == *"$IPOL/team-a/theirs"* ]]
-  ! grep -E "delete crd" "$STUB_CALL_LOG"
-  ! grep -E 'delete|uninstall' "$STUB_CALL_LOG"
+  refute_log 'delete|uninstall'
+}
+
+@test "cleanup checks unrecorded CRDs in the inventory groups before any helm uninstall" {
+  record helmrelease/kpg/kinference-crds
+  reply helm "list -n kpg -a -o json" '[{"name":"kinference-crds","namespace":"kpg"}]'
+  crd_present "$IPOL" '[{"metadata":{"name":"theirs","namespace":"team-a"}}]'
+  own 'own_cleanup ctx-a'
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"$IPOL/team-a/theirs"* ]]
+  refute_log 'delete|uninstall'
+}
+
+@test "cleanup leaves unrecorded inventory CRDs whose resources are all the playground's" {
+  record helmrelease/kpg/kinference
+  helm_in_kpg
+  crd_present "$IPOL" "[{\"metadata\":{\"name\":\"from-chart\",\"namespace\":\"kpg\",\"annotations\":{$HELM_ANN}}}]"
+  own 'own_cleanup ctx-a'
+  [ "$status" -eq 0 ]
+  line_of 'uninstall kinference'
+  refute_log 'delete crd'
 }
 
 @test "cleanup allows custom resources of a recorded Helm release" {
@@ -110,7 +156,32 @@ line_of() { grep -n -E -- "$1" "$STUB_CALL_LOG" | head -1 | cut -d: -f1; }
   crd_present "$IPOL" "[{\"metadata\":{\"name\":\"from-chart\",\"namespace\":\"kpg\",\"annotations\":{$HELM_ANN}}}]"
   own 'own_cleanup ctx-a'
   [ "$status" -eq 0 ]
-  grep -q "delete crd $IPOL" "$STUB_CALL_LOG"
+  line_of "delete crd $IPOL"
+}
+
+@test "cleanup rechecks a namespace just before deleting it" {
+  record namespace/kpg deployments.apps/kpg/sim
+  empty_namespace kpg
+  reply_nth 2 kubectl "get deployments.apps -n kpg -o json" '{"items":[{"metadata":{"name":"late","uid":"l1"}}]}'
+  own 'own_cleanup ctx-a'
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"deployments.apps/late"* ]]
+  [[ "$output" == *"record is kept"* ]]
+  line_of 'delete deployments.apps sim'
+  refute_log 'delete namespace'
+}
+
+@test "cleanup rechecks a CRD just before deleting it" {
+  record crd/$IPOL namespace/kpg
+  empty_namespace kpg
+  crd_present "$IPOL"
+  reply_nth 2 kubectl "get $IPOL -A -o json" '{"items":[{"metadata":{"name":"late","namespace":"team-a"}}]}'
+  own 'own_cleanup ctx-a'
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"$IPOL/team-a/late"* ]]
+  [[ "$output" == *"record is kept"* ]]
+  refute_log 'delete crd'
+  refute_log 'delete namespace'
 }
 
 @test "cleanup lists every refusal" {
@@ -125,17 +196,27 @@ line_of() { grep -n -E -- "$1" "$STUB_CALL_LOG" | head -1 | cut -d: -f1; }
   [[ "$output" == *"2 refusal"* ]]
 }
 
+@test "cleanup fails closed when a CRD's custom resources cannot be listed" {
+  record crd/$IPOL
+  crd_present "$IPOL"
+  reply kubectl "get $IPOL -A -o json" ''
+  own 'own_cleanup ctx-a'
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"did not return a list"* ]]
+  refute_log 'delete|uninstall'
+}
+
 @test "cleanup skips recorded items that are already gone" {
   record crd/$IPOL helmrelease/kpg/kinference
   reply helm "list -n kpg -a -o json" '[]'
   own 'own_cleanup ctx-a'
   [ "$status" -eq 0 ]
-  ! grep -E 'uninstall|delete crd' "$STUB_CALL_LOG"
+  refute_log 'uninstall|delete crd'
 }
 
 @test "cleanup with no record deletes nothing and succeeds" {
   own 'own_cleanup ctx-a'
   [ "$status" -eq 0 ]
   [[ "$output" == *"nothing"* ]]
-  ! grep -E 'delete|uninstall' "$STUB_CALL_LOG"
+  refute_log 'delete|uninstall'
 }

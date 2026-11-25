@@ -5,11 +5,13 @@
 #   STUB_FIXTURES/<tool>/<key>, where <key> is the argv with the context flag
 #   and its value removed, words joined by single spaces, and every "/"
 #   written as "%". A "<key>.rc" file next to it sets the exit status.
+#   A "<key>.<n>" file, if present, answers the n-th identical call instead,
+#   so an answer can change between calls (calls are counted in <key>.calls).
 #   No fixture: print nothing and exit 0 (an empty answer, e.g. "not found"
 #   under --ignore-not-found). With "-f -" in argv, stdin is appended to
 #   STUB_CALL_LOG.stdin so tests can inspect applied manifests.
 fixture_stub() {
-  local tool="$1" ctxflag="$2" skip=0 a prev="" key file
+  local tool="$1" ctxflag="$2" skip=0 a prev="" key file n
   shift 2
   local args=()
   printf '%s %s\n' "$tool" "$*" >> "${STUB_CALL_LOG:?STUB_CALL_LOG not set}"
@@ -21,6 +23,9 @@ fixture_stub() {
   done
   key="${args[*]}"
   file="${STUB_FIXTURES:?STUB_FIXTURES not set}/$tool/${key//\//%}"
+  n=$(( $(cat "$file.calls" 2>/dev/null || echo 0) + 1 ))
+  echo "$n" > "$file.calls"
+  [ -f "$file.$n" ] && file="$file.$n"
   [ -f "$file" ] && cat "$file"
   [ -f "$file.rc" ] && exit "$(cat "$file.rc")"
   exit 0
