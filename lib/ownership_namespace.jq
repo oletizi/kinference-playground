@@ -22,6 +22,10 @@
 #      ReplicaSets and Pods of an allowed Deployment), repeated until nothing
 #      new is allowed
 #   6. Endpoints named after an allowed Service (Kubernetes creates them for it)
+#   7. the Lease "gateway-cp-leader", only when the Helm release "gateway" is
+#      recorded in $ns: the gateway chart's controller takes this
+#      leader-election Lease in its release namespace and gives it no labels,
+#      annotations or owner. No other Lease is allowed.
 
 def labelled: (.metadata.labels // {})["app.kubernetes.io/managed-by"] == $managed;
 
@@ -29,6 +33,10 @@ def automatic:
   (._res == "serviceaccounts" and .metadata.name == "default")
   or (._res == "configmaps" and .metadata.name == "kube-root-ca.crt")
   or ._res == "events" or ._res == "events.events.k8s.io";
+
+def gateway_leader:
+  ._res == "leases.coordination.k8s.io" and .metadata.name == "gateway-cp-leader"
+  and any($rels[]; . == "gateway");
 
 def helm_owned:
   (.metadata.annotations // {}) as $a
@@ -51,7 +59,7 @@ def grow($items):
   | if ($next | length) == ($ok | length) then $ok else ($next | grow($items)) end;
 
 . as $items
-| ([$items[] | select(labelled or automatic or helm_owned) | .metadata.uid] | unique | grow($items)) as $ok
+| ([$items[] | select(labelled or automatic or helm_owned or gateway_leader) | .metadata.uid] | unique | grow($items)) as $ok
 | $items[]
 | select(is_ok($ok) | not)
 | "\(._res)/\(.metadata.name)"

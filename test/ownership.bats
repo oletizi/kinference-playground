@@ -44,6 +44,25 @@ load ownership_helpers
   no_mutating_calls
 }
 
+@test "preflight treats an unrecorded provider stand-in namespace as a conflict" {
+  ns_exists kpg-provider
+  releases; crds
+  own 'own_preflight ctx-a kpg'
+  [ "$status" -eq 1 ]
+  assert_output_has "namespace/kpg-provider"
+  assert_output_has "1 conflict"
+  no_mutating_calls
+}
+
+@test "preflight passes when both playground namespaces are recorded" {
+  ns_exists kpg
+  ns_exists kpg-provider
+  record namespace/kpg namespace/kpg-provider
+  releases; crds
+  own 'own_preflight ctx-a kpg'
+  [ "$status" -eq 0 ]
+}
+
 @test "preflight passes on the playground's own earlier install" {
   ns_exists kpg
   record namespace/kpg helmrelease/kpg/kinference helmrelease/kpg/kinference-crds \

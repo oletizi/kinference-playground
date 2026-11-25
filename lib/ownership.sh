@@ -42,13 +42,20 @@ OWN_HELM_CHARTS=(gateway-crds gateway kinference-crds kinference)
 #   kinference.buoyant.io      the kinference-crds chart (InferencePolicy and others)
 OWN_CRD_GROUPS=(gateway.networking.k8s.io gateway.linkerd.io kinference.buoyant.io)
 
-# Every playground namespace is recorded as namespace/<name>; install only ever
-# creates its own namespace (the configured NAMESPACE), so an unrecorded
-# NAMESPACE that already exists is a conflict.
+# Namespaces install creates (own_namespaces): the configured NAMESPACE, and
+# NAMESPACE plus this suffix for the provider stand-in, which plays a model
+# provider outside the playground's own namespace. Each is recorded as
+# namespace/<name>; install creates only these, so an unrecorded one that
+# already exists is a conflict.
+OWN_PROVIDER_NS_SUFFIX=-provider
 
 # --- helpers ---
 
 _OWN_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# own_namespaces <ns>: print the namespaces install creates for NAMESPACE=<ns>,
+# NAMESPACE (which holds the record) first.
+own_namespaces() { printf '%s\n' "$1" "$1$OWN_PROVIDER_NS_SUFFIX"; }
 
 # _own_in <word> <list>...: true if <word> is one of <list>.
 _own_in() {
@@ -89,15 +96,17 @@ _own_read_record() {
 # --- own_preflight ---
 
 own_preflight() {
-  local ctx="${1:-}" ns="${2:-}" rec json name rns chart crd group g conflicts=() c
+  local ctx="${1:-}" ns="${2:-}" rec json name rns chart crd group g conflicts=() c n
   [ -n "$ctx" ] && [ -n "$ns" ] || die "usage: own_preflight <kube-context> <namespace>"
   rec="$(_own_read_record "$ctx" "$ns")" || exit 1
 
-  json="$(kubectl --context "$ctx" get namespace "$ns" --ignore-not-found -o name)" ||
-    die "cannot read namespace $ns (context $ctx)"
-  if [ -n "$json" ] && ! _own_recorded "namespace/$ns" "$rec"; then
-    conflicts+=("namespace/$ns: exists and the playground did not create it")
-  fi
+  while read -r n; do
+    json="$(kubectl --context "$ctx" get namespace "$n" --ignore-not-found -o name)" ||
+      die "cannot read namespace $n (context $ctx)"
+    if [ -n "$json" ] && ! _own_recorded "namespace/$n" "$rec"; then
+      conflicts+=("namespace/$n: exists and the playground did not create it")
+    fi
+  done <<<"$(own_namespaces "$ns")"
 
   json="$(helm --kube-context "$ctx" list -A -a -o json)" || die "helm list failed (context $ctx)"
   jq -e 'type == "array"' >/dev/null 2>&1 <<<"$json" ||

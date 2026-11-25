@@ -8,6 +8,9 @@ MUTATING='apply|create|install|upgrade|delete|patch|label|annotate'
 setup() {
   WORK="$(mktemp -d)"
   export STUB_CALL_LOG="$WORK/calls.log" STUB_FIXTURES="$WORK/fixtures"
+  # Late rechecks look once (no waiting for garbage collection) unless a test
+  # sets these itself.
+  export OWN_GC_WAIT_SECONDS=0 OWN_GC_POLL_SECONDS=0
   : > "$STUB_CALL_LOG"
   mkdir -p "$STUB_FIXTURES/kubectl" "$STUB_FIXTURES/helm"
   crds
