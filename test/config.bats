@@ -61,6 +61,13 @@ lima_cfg() {
   assert_output_has "CHANGE_ME"
 }
 
+@test "lima loads with the example's KUBE_CONTEXT=CHANGE_ME, which only existing uses" {
+  lima_cfg KUBE_CONTEXT=CHANGE_ME
+  run_cfg 'config_print'
+  assert_status 0 || return 1
+  assert_output_has "PROVIDER=lima"
+}
+
 @test "an empty required key dies naming it" {
   lima_cfg NAMESPACE=
   run_cfg

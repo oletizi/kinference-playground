@@ -80,8 +80,9 @@ just demo routing-policy config        # creates config.local.env from the examp
 
 Edit `demos/routing-policy/config.local.env`. It is git-ignored, and it is the only
 source of values: environment variables with the same names are ignored. The file is
-sourced as shell, so quote values that contain spaces. Anything left as `CHANGE_ME`
-must be set.
+sourced as shell, so quote values that contain spaces. A setting your provider uses
+must not be left as `CHANGE_ME`. In the example file that is only `KUBE_CONTEXT`, which
+only `existing` uses: with `lima` or `libvirt`, leave it as it is.
 
 - `PROVIDER`: `lima`, `libvirt` or `existing`. With `existing`, set `KUBE_CONTEXT` to the
   context of the dedicated cluster (`kubectl config get-contexts` lists yours).
