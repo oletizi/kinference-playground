@@ -26,10 +26,12 @@ else
   fi
   say "installing k3s $INSTALL_K3S_VERSION"
   # Trim k3s for a small VM: no Traefik ingress, no service load balancer.
+  # No bundled Gateway API CRDs either (k3s ships them as the gateway-api-crd
+  # component): the demo installs its pinned Gateway API release itself.
   # The installer downloads the pinned release and checks its sha256.
   curl -sfL https://get.k3s.io |
     INSTALL_K3S_VERSION="$INSTALL_K3S_VERSION" \
-      INSTALL_K3S_EXEC="server --disable=traefik --disable=servicelb --write-kubeconfig-mode=600" \
+      INSTALL_K3S_EXEC="server --disable=traefik --disable=servicelb --disable=gateway-api-crd --write-kubeconfig-mode=600" \
       sh - || fail "the k3s installer failed"
 fi
 
@@ -51,7 +53,10 @@ wait_for "the node to register" 60 bash -c 'k3s kubectl get nodes --no-headers |
 kc wait --for=condition=Ready node --all --timeout=300s >/dev/null ||
   fail "the node did not become Ready; inspect with: journalctl -u k3s"
 wait_for "the CoreDNS deployment" 60 k3s kubectl -n kube-system get deployment coredns
-kc -n kube-system wait --for=condition=Available deployment/coredns --timeout=300s >/dev/null ||
+# Not "wait --for=condition=Available": k3s's CoreDNS allows one unavailable
+# replica, so that condition is true before any CoreDNS pod is ready.
+# rollout status waits until every replica is available.
+kc -n kube-system rollout status deployment/coredns --timeout=300s >/dev/null ||
   fail "CoreDNS (kube-dns) did not become available"
 wait_for "the kube-dns service" 60 k3s kubectl -n kube-system get service kube-dns
 
