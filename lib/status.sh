@@ -11,13 +11,28 @@
 STATUS_IWS_RES=inferenceworkersets.kinference.buoyant.io
 STATUS_WORKER_SETS=(copy-a copy-b)
 
+# _status_no_type <ctx> <resource>: true if the cluster has no CRD named
+# <resource> (after uninstall, for example). Asked only after a get of that
+# type failed, so a failure for any other reason still stops status.
+_status_no_type() {
+  local crd
+  crd="$(kubectl --context "$1" get crd "$2" --ignore-not-found -o name)" || return 1
+  [ -z "$crd" ]
+}
+
 # _status_conditions <ctx> <resource> <name> <condition>...: print
-# "<cond>=<status> ..." for the object, or "not found".
+# "<cond>=<status> ..." for the object, "not found", or "not installed" when
+# the cluster has no such resource type.
 _status_conditions() {
   local ctx="$1" res="$2" name="$3" json c s out=""
   shift 3
-  json="$(kubectl --context "$ctx" get "$res" "$name" -n "$NAMESPACE" --ignore-not-found -o json)" ||
+  if ! json="$(kubectl --context "$ctx" get "$res" "$name" -n "$NAMESPACE" --ignore-not-found -o json)"; then
+    if _status_no_type "$ctx" "$res"; then
+      echo "not installed (no $res in the cluster)"
+      return 0
+    fi
     die "cannot read $res/$name in namespace $NAMESPACE (context $ctx)"
+  fi
   if [ -z "$json" ]; then
     echo "not found"
     return 0
@@ -71,8 +86,13 @@ _status_one_policy() {
 # is another policy. .state/applied-policy is only a hint.
 _status_policies() {
   local ctx="$1" pool raw ref hint="" f
-  pool="$(kubectl --context "$ctx" get "$POLICY_POOL_RES" "$POLICY_POOL" -n "$NAMESPACE" --ignore-not-found -o json)" ||
+  if ! pool="$(kubectl --context "$ctx" get "$POLICY_POOL_RES" "$POLICY_POOL" -n "$NAMESPACE" --ignore-not-found -o json)"; then
+    if _status_no_type "$ctx" "$POLICY_POOL_RES"; then
+      echo "policy: unknown (no $POLICY_POOL_RES in the cluster)"
+      return 0
+    fi
     die "cannot read pool $POLICY_POOL in namespace $NAMESPACE (context $ctx)"
+  fi
   f="$(_policy_demo_dir)/.state/applied-policy"
   if [ -f "$f" ]; then hint="$(cat "$f")"; fi
   if [ -z "$pool" ]; then

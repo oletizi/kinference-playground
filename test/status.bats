@@ -105,3 +105,27 @@ ready() {
   assert_output_has "worker set copy-a: Ready=False"
   assert_output_has "worker set copy-b: not found"
 }
+
+# After uninstall the Kinference CRDs are gone, so kubectl cannot get the
+# worker sets or the pool at all (it exits 1: no such resource type).
+@test "status after uninstall, with the Kinference CRDs gone, says so and exits 0" {
+  reply_rc kubectl "get $IWS_RES copy-a -n kpg --ignore-not-found -o json" 1
+  reply_rc kubectl "get $IWS_RES copy-b -n kpg --ignore-not-found -o json" 1
+  reply_rc kubectl "get $POOL_RES inference-pool -n kpg --ignore-not-found -o json" 1
+  applied sensitive-local
+  pol "status_print ctx-a"
+  assert_status 0 || return 1
+  assert_output_has "nothing recorded" || return 1
+  assert_output_has "worker set copy-a: not installed (no $IWS_RES in the cluster)" || return 1
+  assert_output_has "pool inference-pool: not installed (no $POOL_RES in the cluster)" || return 1
+  assert_output_has "policy: unknown (no $POOL_RES in the cluster)" || return 1
+  no_mutating_calls
+}
+
+@test "status still fails when a worker set cannot be read although its CRD exists" {
+  reply_rc kubectl "get $IWS_RES copy-a -n kpg --ignore-not-found -o json" 1
+  reply kubectl "get crd $IWS_RES --ignore-not-found -o name" "customresourcedefinition.apiextensions.k8s.io/$IWS_RES"
+  pol "status_print ctx-a"
+  assert_status 1 || return 1
+  assert_output_has "cannot read $IWS_RES/copy-a"
+}
