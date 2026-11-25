@@ -106,11 +106,11 @@ just demo routing-policy cluster-up
 
 For `lima` and `libvirt` this creates (or reuses) a VM running k3s at the pinned version,
 without Traefik or the service load balancer. The kubeconfig is written only to
-`.state/kubeconfig`, with the context `kinference-playground`; your `~/.kube/config` is
-not touched:
+`demos/routing-policy/.state/kubeconfig`, with the context `kinference-playground`; your
+`~/.kube/config` is not touched. From the repository root:
 
 ```bash
-KUBECONFIG=.state/kubeconfig kubectl --context kinference-playground get nodes
+KUBECONFIG=demos/routing-policy/.state/kubeconfig kubectl --context kinference-playground get nodes
 ```
 
 - **lima** forwards only the Kubernetes API server, to a free local port from 16443 up.
