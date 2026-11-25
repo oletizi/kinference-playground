@@ -9,7 +9,8 @@ POLICY_RES=inferencepolicies.kinference.buoyant.io
 POOL_RES=inferencepools.kinference.buoyant.io
 LISTING_PARSE="annotate --local -f policies/listing-1.yaml -o json kinference-playground-parse-"
 POOL_OBJECTS=inferencepools.kinference.buoyant.io,inferenceworkersets.kinference.buoyant.io,inferenceproviders.kinference.buoyant.io,referencegrants.gateway.networking.k8s.io
-GW=127.0.0.1:18080/v1/chat/completions
+# GW and GW_PORT (the gateway's address and a free local port) come from
+# scenario_helpers' setup.
 
 # demo: a scratch demo directory (config.local.env for the existing
 # provider, the real pins.env and policies, the kinfctl stub), and Listing 1
@@ -19,7 +20,7 @@ demo() {
   mkdir -p "$DEMO/.state/bin"
   ln -s "$REPO_ROOT/demos/routing-policy/policies" "$DEMO/policies"
   ln -s "$REPO_ROOT/demos/routing-policy/pins.env" "$DEMO/pins.env"
-  printf 'PROVIDER=existing\nKUBE_CONTEXT=ctx-a\nGATEWAY_LOCAL_PORT=18080\nNAMESPACE=kpg\n' > "$DEMO/config.local.env"
+  printf 'PROVIDER=existing\nKUBE_CONTEXT=ctx-a\nGATEWAY_LOCAL_PORT=%s\nNAMESPACE=kpg\n' "$GW_PORT" > "$DEMO/config.local.env"
   printf '#!/usr/bin/env bash\nexec "%s" "$@"\n' "$REPO_ROOT/test/stubs/kinfctl" > "$DEMO/.state/bin/kinfctl"
   chmod +x "$DEMO/.state/bin/kinfctl"
   mkdir -p "$STUB_FIXTURES/kinfctl"

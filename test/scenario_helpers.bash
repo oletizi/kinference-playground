@@ -17,6 +17,10 @@ setup() {
   : > "$STUB_CALL_LOG"; : > "$STUB_PF_PIDS"; : > "$STUB_HOLD_PIDS"
   mkdir -p "$STUB_FIXTURES/kubectl" "$STUB_FIXTURES/curl"
   export SCN_SETTLE_SECONDS=0 SCN_POLL_SECONDS=0 SCN_INDEX_REFRESH_SECONDS=0
+  # The gateway's local port: free now, never a fixed one a running
+  # scenario could hold. GW is the gateway's chat completions address.
+  GW_PORT="$(free_port)" || return 1
+  GW="127.0.0.1:$GW_PORT/v1/chat/completions"
   copy_pod copy-a "$POD_A" "$IP_A"
   copy_pod copy-b "$POD_B" "$IP_B"
   printf 'a prompt\n' > "$WORK/prompt.txt"
@@ -35,7 +39,7 @@ teardown() {
 # scn_cleanup, as a scenario's must.
 scn() {
   run env PATH="$REPO_ROOT/test/stubs/scenario:$REPO_ROOT/test/stubs:/usr/bin:/bin" bash -c \
-    "source '$REPO_ROOT/lib/common.sh'; source '$REPO_ROOT/lib/scenario.sh'; source '$REPO_ROOT/lib/findings.sh'; NAMESPACE=kpg; GATEWAY_LOCAL_PORT=${GW_PORT:-18080}; MODEL_NAME=sim-model; $1"
+    "source '$REPO_ROOT/lib/common.sh'; source '$REPO_ROOT/lib/scenario.sh'; source '$REPO_ROOT/lib/findings.sh'; NAMESPACE=kpg; GATEWAY_LOCAL_PORT=$GW_PORT; MODEL_NAME=sim-model; $1"
 }
 
 # copy_pod <copy> <pod> <ip>: the copy's Deployment has one pod.

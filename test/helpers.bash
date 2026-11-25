@@ -39,6 +39,13 @@ refute_file() {
   return 1
 }
 
+# free_port: print a TCP port on 127.0.0.1 that nothing listens on now, so a
+# test's port does not collide with a scenario the reader is running.
+free_port() {
+  python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()' ||
+    { echo "free_port: python3 could not pick a free port (the test suite needs python3)" >&2; return 1; }
+}
+
 # Fixture answers for the stubs in test/stubs (see fixture-stub.bash).
 # reply <tool> <argv-without-context> <body>: the stub prints <body> for that call.
 reply() {

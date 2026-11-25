@@ -36,9 +36,9 @@ s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(64); time.sleep(60)' "$GW_PORT
 @test "gw_open forwards the gateway, both copies, the provider stand-in and Kinference's admin port" {
   scn "$RUNNER; gw_open ctx-a; echo gw=\$(_scn_port gateway) a=\$(_scn_port copy-a) p=\$(_scn_port provider) admin=\$(_scn_port admin)"
   assert_status 0
-  assert_output_has "gw=18080 a=41001 p=41003 admin=49001"
+  assert_output_has "gw=$GW_PORT a=41001 p=41003 admin=49001"
   assert_log "-n kpg-provider port-forward --address 127\.0\.0\.1 svc/provider-standin :8000"
-  assert_log "port-forward --address 127\.0\.0\.1 svc/kinference-gw-gatewayd 18080:8080"
+  assert_log "port-forward --address 127\.0\.0\.1 svc/kinference-gw-gatewayd $GW_PORT:8080"
   assert_log "-n kpg port-forward --address 127\.0\.0\.1 svc/copy-b :8000"
   assert_log "-n kpg port-forward --address 127\.0\.0\.1 svc/kinference :9001"
 }
@@ -90,18 +90,18 @@ s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(64); time.sleep(60)' "$GW_PORT
 }
 
 @test "send: the x-inference-pod header names the destination; the request carries an id and the tenant" {
-  answer_file POST 127.0.0.1:18080/v1/chat/completions "$TRACES/gw-copy-b.body" "$TRACES/gw-copy-b.headers"
+  answer_file POST "$GW" "$TRACES/gw-copy-b.body" "$TRACES/gw-copy-b.headers"
   scn "$RUNNER; gw_open ctx-a; send step-2 research '$WORK/prompt.txt'"
   assert_status 0
   assert_eq copy-b "$(jq -r .destination <<<"${lines[${#lines[@]}-1]}")"
   assert_eq 200 "$(jq -r .status <<<"${lines[${#lines[@]}-1]}")"
   assert_eq step-2 "$(jq -r .id <<<"${lines[${#lines[@]}-1]}")"
   assert_eq "" "$(jq -r .rule <<<"${lines[${#lines[@]}-1]}")"
-  assert_log "curl POST http://127\.0\.0\.1:18080/v1/chat/completions rid=kpg-[^ ]*-step-2 tenant=research "
+  assert_log "curl POST http://127\.0\.0\.1:$GW_PORT/v1/chat/completions rid=kpg-[^ ]*-step-2 tenant=research "
 }
 
 @test "send: a 403 naming the rule is a refusal that reached no destination" {
-  answer_file POST 127.0.0.1:18080/v1/chat/completions "$TRACES/gw-refused.body" "$TRACES/gw-refused.headers"
+  answer_file POST "$GW" "$TRACES/gw-refused.body" "$TRACES/gw-refused.headers"
   scn "$RUNNER; gw_open ctx-a; send step-3 research '$WORK/prompt.txt'"
   assert_status 0
   assert_eq none "$(jq -r .destination <<<"${lines[${#lines[@]}-1]}")"
@@ -110,31 +110,31 @@ s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(64); time.sleep(60)' "$GW_PORT
 }
 
 @test "send: without per-request evidence the destination is unknown, never guessed" {
-  answer_headers POST 127.0.0.1:18080/v1/chat/completions "HTTP/1.1 200 OK" "content-type: text/event-stream"
+  answer_headers POST "$GW" "HTTP/1.1 200 OK" "content-type: text/event-stream"
   scn "$RUNNER; gw_open ctx-a; send s research '$WORK/prompt.txt'"
   assert_eq unknown "$(jq -r .destination <<<"${lines[${#lines[@]}-1]}")"
 
-  answer_headers POST 127.0.0.1:18080/v1/chat/completions "HTTP/1.1 200 OK" "x-inference-pod: someone-else-123"
+  answer_headers POST "$GW" "HTTP/1.1 200 OK" "x-inference-pod: someone-else-123"
   scn "$RUNNER; gw_open ctx-a; send s research '$WORK/prompt.txt'"
   assert_eq unknown "$(jq -r .destination <<<"${lines[${#lines[@]}-1]}")"
 
-  answer_headers POST 127.0.0.1:18080/v1/chat/completions "HTTP/1.1 200 OK" "x-inference-pod: copy-a-7459d55ddc-x9l7s" "x-inference-namespace: other-ns"
+  answer_headers POST "$GW" "HTTP/1.1 200 OK" "x-inference-pod: copy-a-7459d55ddc-x9l7s" "x-inference-namespace: other-ns"
   scn "$RUNNER; gw_open ctx-a; send s research '$WORK/prompt.txt'"
   assert_eq unknown "$(jq -r .destination <<<"${lines[${#lines[@]}-1]}")"
 
-  answer_headers POST 127.0.0.1:18080/v1/chat/completions "HTTP/1.1 403 Forbidden"
+  answer_headers POST "$GW" "HTTP/1.1 403 Forbidden"
   scn "$RUNNER; gw_open ctx-a; send s research '$WORK/prompt.txt'"
   assert_eq unknown "$(jq -r .destination <<<"${lines[${#lines[@]}-1]}")"
   assert_eq "" "$(jq -r .rule <<<"${lines[${#lines[@]}-1]}")"
 
-  answer_headers POST 127.0.0.1:18080/v1/chat/completions "HTTP/1.1 503 Service Unavailable"
+  answer_headers POST "$GW" "HTTP/1.1 503 Service Unavailable"
   scn "$RUNNER; gw_open ctx-a; send s research '$WORK/prompt.txt'"
   assert_eq unknown "$(jq -r .destination <<<"${lines[${#lines[@]}-1]}")"
 }
 
 @test "send: a 403 whose body names no rule is logged with its body and stays unknown" {
-  answer_headers POST 127.0.0.1:18080/v1/chat/completions "HTTP/1.1 403 Forbidden"
-  answer POST 127.0.0.1:18080/v1/chat/completions "forbidden by some other wording"
+  answer_headers POST "$GW" "HTTP/1.1 403 Forbidden"
+  answer POST "$GW" "forbidden by some other wording"
   scn "$RUNNER; gw_open ctx-a; send s research '$WORK/prompt.txt'"
   assert_status 0
   assert_eq unknown "$(jq -r .destination <<<"${lines[${#lines[@]}-1]}")"
@@ -143,7 +143,7 @@ s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(64); time.sleep(60)' "$GW_PORT
 }
 
 @test "send: with SCN_EVIDENCE_DIR set, each response's headers and body are kept" {
-  answer_file POST 127.0.0.1:18080/v1/chat/completions "$TRACES/gw-refused.body" "$TRACES/gw-refused.headers"
+  answer_file POST "$GW" "$TRACES/gw-refused.body" "$TRACES/gw-refused.headers"
   scn "$RUNNER; gw_open ctx-a; SCN_EVIDENCE_DIR='$WORK/evidence'; send step-3 research '$WORK/prompt.txt'"
   assert_status 0
   local rid
@@ -154,7 +154,7 @@ s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(64); time.sleep(60)' "$GW_PORT
 }
 
 @test "send: the provider stand-in is recognised by its pod name and namespace" {
-  answer_headers POST 127.0.0.1:18080/v1/chat/completions "HTTP/1.1 200 OK" "x-inference-pod: provider-standin-654899f8c-jrg5z" "x-inference-namespace: kpg-provider"
+  answer_headers POST "$GW" "HTTP/1.1 200 OK" "x-inference-pod: provider-standin-654899f8c-jrg5z" "x-inference-namespace: kpg-provider"
   scn "$RUNNER; gw_open ctx-a; send s research '$WORK/prompt.txt'"
   assert_eq provider "$(jq -r .destination <<<"${lines[${#lines[@]}-1]}")"
 }
