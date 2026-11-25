@@ -41,10 +41,39 @@ stubbed() {
     "source '$REPO_ROOT/lib/common.sh'; source '$REPO_ROOT/lib/prereqs.sh'; $1"
 }
 
+# The tools prereqs_check looks for. A test machine may have any of them in
+# /usr/bin or /bin (a Linux host with libvirt has virt-install there), so the
+# prereqs PATH uses BASEBIN: links to every program in /usr/bin and /bin
+# except these. Made once per file.
+CHECKED_TOOLS="kubectl helm jq curl just limactl ssh virsh virt-install qemu-img cloud-localds"
+
+setup_file() {
+  local d f
+  BASEBIN="$(mktemp -d)"
+  export BASEBIN
+  for d in /usr/bin /bin; do
+    for f in "$d"/*; do
+      case " $CHECKED_TOOLS " in *" ${f##*/} "*) continue ;; esac
+      [ -x "$f" ] && [ ! -e "$BASEBIN/${f##*/}" ] && ln -s "$f" "$BASEBIN/${f##*/}"
+    done
+  done
+  return 0
+}
+
+teardown_file() { rm -rf "$BASEBIN"; }
+
 # prereqs <command>: run with only the fake tools (plus system utilities) on PATH.
 prereqs() {
-  run env PATH="$FAKEBIN:/usr/bin:/bin" bash -c \
+  run env PATH="$FAKEBIN:$BASEBIN" bash -c \
     "source '$REPO_ROOT/lib/common.sh'; source '$REPO_ROOT/lib/prereqs.sh'; $1"
+}
+
+@test "the prereqs PATH holds no tool prereqs_check looks for unless the test fakes it" {
+  local t
+  for t in kubectl helm jq curl just limactl ssh virsh virt-install qemu-img cloud-localds; do
+    prereqs "command -v $t"
+    [ "$status" -ne 0 ] || { echo "$t found outside the fake tools: $output" >&2; return 1; }
+  done
 }
 
 @test "platform_id maps the three supported platforms" {
@@ -107,15 +136,10 @@ prereqs() {
   prereqs "PROVIDER=existing; LIBVIRT_HOST=; prereqs_check"
   [ "$status" -eq 1 ]
   assert_output_lacks "kubectl"
-  # Every tool absent from the system directories on this PATH must be named.
-  # Some systems ship jq or curl in /usr/bin; there they are not missing.
+  # BASEBIN leaves out every checked tool, so all four are missing everywhere.
   local t
   for t in helm jq curl just; do
-    if PATH=/usr/bin:/bin command -v "$t" >/dev/null; then
-      assert_output_lacks " $t"
-    else
-      assert_output_has "$t"
-    fi
+    assert_output_has "$t" || return 1
   done
 }
 
