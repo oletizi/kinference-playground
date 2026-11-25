@@ -23,7 +23,7 @@ load ownership_helpers
   crds
   own 'own_preflight ctx-a kpg'
   [ "$status" -eq 1 ]
-  [[ "$output" == *"helmrelease/default/kinference"* ]]
+  assert_output_has "helmrelease/default/kinference"
   no_mutating_calls
 }
 
@@ -34,13 +34,13 @@ load ownership_helpers
     gatewaybackends.gateway.linkerd.io
   own 'own_preflight ctx-a kpg'
   [ "$status" -eq 1 ]
-  [[ "$output" == *"namespace/kpg"* ]]
-  [[ "$output" == *"helmrelease/default/kinference"* ]]
-  [[ "$output" == *"helmrelease/infra/gw"* ]]
-  [[ "$output" == *"crd/inferencepolicies.kinference.buoyant.io"* ]]
-  [[ "$output" == *"crd/httproutes.gateway.networking.k8s.io"* ]]
-  [[ "$output" == *"crd/gatewaybackends.gateway.linkerd.io"* ]]
-  [[ "$output" == *"6 conflict"* ]]
+  assert_output_has "namespace/kpg"
+  assert_output_has "helmrelease/default/kinference"
+  assert_output_has "helmrelease/infra/gw"
+  assert_output_has "crd/inferencepolicies.kinference.buoyant.io"
+  assert_output_has "crd/httproutes.gateway.networking.k8s.io"
+  assert_output_has "crd/gatewaybackends.gateway.linkerd.io"
+  assert_output_has "6 conflict"
   no_mutating_calls
 }
 
@@ -62,10 +62,10 @@ load ownership_helpers
   crds inferencepolicies.kinference.buoyant.io
   own 'own_preflight ctx-a kpg'
   [ "$status" -eq 1 ]
-  [[ "$output" == *"helmrelease/kpg/gateway"* ]]
-  [[ "$output" == *"crd/inferencepolicies.kinference.buoyant.io"* ]]
-  [[ "$output" != *"helmrelease/kpg/kinference:"* ]]
-  [[ "$output" == *"2 conflict"* ]]
+  assert_output_has "helmrelease/kpg/gateway"
+  assert_output_has "crd/inferencepolicies.kinference.buoyant.io"
+  assert_output_lacks "helmrelease/kpg/kinference:"
+  assert_output_has "2 conflict"
 }
 
 @test "preflight refuses an ownership ConfigMap the playground did not label" {
@@ -74,7 +74,7 @@ load ownership_helpers
   releases; crds
   own 'own_preflight ctx-a kpg'
   [ "$status" -eq 1 ]
-  [[ "$output" == *"not labelled"* ]]
+  assert_output_has "not labelled"
 }
 
 @test "preflight dies when helm output is not a release list" {
@@ -82,14 +82,14 @@ load ownership_helpers
   crds
   own 'own_preflight ctx-a kpg'
   [ "$status" -eq 1 ]
-  [[ "$output" == *"helm list"* ]]
+  assert_output_has "helm list"
 }
 
 @test "library functions leave no traps set" {
   releases; crds
   own 'trap "echo caller" EXIT; own_preflight ctx-a kpg; trap -p EXIT'
   [ "$status" -eq 0 ]
-  [[ "$output" == *"echo caller"* ]]
+  assert_output_has "echo caller"
 }
 
 # --- own_record ------------------------------------------------------------
@@ -108,6 +108,6 @@ load ownership_helpers
 @test "own_record rejects a malformed entry and writes nothing" {
   own 'own_record ctx-a helmrelease/only-name'
   [ "$status" -eq 1 ]
-  [[ "$output" == *"helmrelease/only-name"* ]]
+  assert_output_has "helmrelease/only-name"
   no_mutating_calls
 }

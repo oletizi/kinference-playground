@@ -76,9 +76,9 @@ line_of() {
   objects kpg deployments.apps '[{"metadata":{"name":"readers-app","uid":"u1"}}]'
   own 'own_cleanup ctx-a'
   [ "$status" -ne 0 ]
-  [[ "$output" == *"namespace/kpg"* ]]
-  [[ "$output" == *"deployments.apps/readers-app"* ]]
-  [[ "$output" == *"Nothing was deleted"* ]]
+  assert_output_has "namespace/kpg"
+  assert_output_has "deployments.apps/readers-app"
+  assert_output_has "Nothing was deleted"
   refute_log 'delete|uninstall'
 }
 
@@ -112,10 +112,10 @@ line_of() {
   objects kpg endpoints '[{"metadata":{"name":"readers-svc","uid":"ep9"}}]'
   own 'own_cleanup ctx-a'
   [ "$status" -ne 0 ]
-  [[ "$output" == *"deployments.apps/other"* ]]
-  [[ "$output" == *"pods/stray"* ]]
-  [[ "$output" == *"services/readers-svc"* ]]
-  [[ "$output" == *"endpoints/readers-svc"* ]]
+  assert_output_has "deployments.apps/other"
+  assert_output_has "pods/stray"
+  assert_output_has "services/readers-svc"
+  assert_output_has "endpoints/readers-svc"
   refute_log 'delete|uninstall'
 }
 
@@ -125,8 +125,8 @@ line_of() {
     {"metadata":{"name":"theirs","namespace":"team-a"}}]'
   own 'own_cleanup ctx-a'
   [ "$status" -ne 0 ]
-  [[ "$output" == *"crd/$IPOL"* ]]
-  [[ "$output" == *"$IPOL/team-a/theirs"* ]]
+  assert_output_has "crd/$IPOL"
+  assert_output_has "$IPOL/team-a/theirs"
   refute_log 'delete|uninstall'
 }
 
@@ -136,7 +136,7 @@ line_of() {
   crd_present "$IPOL" '[{"metadata":{"name":"theirs","namespace":"team-a"}}]'
   own 'own_cleanup ctx-a'
   [ "$status" -ne 0 ]
-  [[ "$output" == *"$IPOL/team-a/theirs"* ]]
+  assert_output_has "$IPOL/team-a/theirs"
   refute_log 'delete|uninstall'
 }
 
@@ -165,10 +165,31 @@ line_of() {
   reply_nth 2 kubectl "get deployments.apps -n kpg -o json" '{"items":[{"metadata":{"name":"late","uid":"l1"}}]}'
   own 'own_cleanup ctx-a'
   [ "$status" -ne 0 ]
-  [[ "$output" == *"deployments.apps/late"* ]]
-  [[ "$output" == *"record is kept"* ]]
+  assert_output_has "deployments.apps/late"
+  assert_output_has "record is kept"
   line_of 'delete deployments.apps sim'
   refute_log 'delete namespace'
+}
+
+@test "a rerun after a late refusal finishes the cleanup" {
+  record namespace/kpg helmrelease/kpg/kinference
+  empty_namespace kpg
+  helm_in_kpg
+  # The second listing (the recheck before the namespace delete) finds a
+  # reader's Deployment; the reader moves it away before the rerun.
+  reply_nth 2 kubectl "get deployments.apps -n kpg -o json" '{"items":[{"metadata":{"name":"late","uid":"l1"}}]}'
+  # On the rerun the release is already gone.
+  reply_nth 2 helm "list -n kpg -a -o json" '[]'
+  own 'own_cleanup ctx-a'
+  [ "$status" -ne 0 ]
+  assert_output_has "deployments.apps/late"
+  assert_output_has "record is kept"
+  line_of 'uninstall kinference'
+  refute_log 'delete namespace'
+  own 'own_cleanup ctx-a'
+  [ "$status" -eq 0 ]
+  [ "$(grep -c 'uninstall' "$STUB_CALL_LOG")" -eq 1 ]
+  line_of 'delete namespace kpg'
 }
 
 @test "cleanup rechecks a CRD just before deleting it" {
@@ -178,8 +199,8 @@ line_of() {
   reply_nth 2 kubectl "get $IPOL -A -o json" '{"items":[{"metadata":{"name":"late","namespace":"team-a"}}]}'
   own 'own_cleanup ctx-a'
   [ "$status" -ne 0 ]
-  [[ "$output" == *"$IPOL/team-a/late"* ]]
-  [[ "$output" == *"record is kept"* ]]
+  assert_output_has "$IPOL/team-a/late"
+  assert_output_has "record is kept"
   refute_log 'delete crd'
   refute_log 'delete namespace'
 }
@@ -191,9 +212,9 @@ line_of() {
   crd_present "$IPOL" '[{"metadata":{"name":"theirs","namespace":"team-a"}}]'
   own 'own_cleanup ctx-a'
   [ "$status" -ne 0 ]
-  [[ "$output" == *"configmaps/readers-config"* ]]
-  [[ "$output" == *"$IPOL/team-a/theirs"* ]]
-  [[ "$output" == *"2 refusal"* ]]
+  assert_output_has "configmaps/readers-config"
+  assert_output_has "$IPOL/team-a/theirs"
+  assert_output_has "2 refusal"
 }
 
 @test "cleanup fails closed when a CRD's custom resources cannot be listed" {
@@ -202,7 +223,7 @@ line_of() {
   reply kubectl "get $IPOL -A -o json" ''
   own 'own_cleanup ctx-a'
   [ "$status" -ne 0 ]
-  [[ "$output" == *"did not return a list"* ]]
+  assert_output_has "did not return a list"
   refute_log 'delete|uninstall'
 }
 
@@ -217,6 +238,6 @@ line_of() {
 @test "cleanup with no record deletes nothing and succeeds" {
   own 'own_cleanup ctx-a'
   [ "$status" -eq 0 ]
-  [[ "$output" == *"nothing"* ]]
+  assert_output_has "nothing"
   refute_log 'delete|uninstall'
 }

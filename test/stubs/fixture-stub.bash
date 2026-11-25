@@ -6,7 +6,8 @@
 #   and its value removed, words joined by single spaces, and every "/"
 #   written as "%". A "<key>.rc" file next to it sets the exit status.
 #   A "<key>.<n>" file, if present, answers the n-th identical call instead,
-#   so an answer can change between calls (calls are counted in <key>.calls).
+#   so an answer can change between calls (calls are counted in <key>.calls);
+#   likewise "<key>.<n>.rc" sets the n-th call's exit status, else "<key>.rc".
 #   No fixture: print nothing and exit 0 (an empty answer, e.g. "not found"
 #   under --ignore-not-found). With "-f -" in argv, stdin is appended to
 #   STUB_CALL_LOG.stdin so tests can inspect applied manifests.
@@ -25,8 +26,8 @@ fixture_stub() {
   file="${STUB_FIXTURES:?STUB_FIXTURES not set}/$tool/${key//\//%}"
   n=$(( $(cat "$file.calls" 2>/dev/null || echo 0) + 1 ))
   echo "$n" > "$file.calls"
-  [ -f "$file.$n" ] && file="$file.$n"
-  [ -f "$file" ] && cat "$file"
-  [ -f "$file.rc" ] && exit "$(cat "$file.rc")"
+  if [ -f "$file.$n" ]; then cat "$file.$n"; elif [ -f "$file" ]; then cat "$file"; fi
+  if [ -f "$file.$n.rc" ]; then exit "$(cat "$file.$n.rc")"; fi
+  if [ -f "$file.rc" ]; then exit "$(cat "$file.rc")"; fi
   exit 0
 }

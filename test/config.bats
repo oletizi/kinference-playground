@@ -25,52 +25,54 @@ lima_cfg() {
 @test "missing config.local.env dies naming the file" {
   run_cfg
   [ "$status" -eq 1 ]
-  [[ "$output" == *"config.local.env"* ]]
+  assert_output_has "config.local.env"
 }
 
 @test "unknown PROVIDER dies naming PROVIDER and allowed values" {
   lima_cfg PROVIDER=docker
   run_cfg
   [ "$status" -eq 1 ]
-  [[ "$output" == *"PROVIDER"* ]]
-  [[ "$output" == *"lima"* && "$output" == *"libvirt"* && "$output" == *"existing"* ]]
+  assert_output_has "PROVIDER"
+  assert_output_has "lima"
+  assert_output_has "libvirt"
+  assert_output_has "existing"
 }
 
 @test "existing without KUBE_CONTEXT dies naming it" {
   write_cfg PROVIDER=existing KUBE_CONTEXT= GATEWAY_LOCAL_PORT=8080 NAMESPACE=ns
   run_cfg
   [ "$status" -eq 1 ]
-  [[ "$output" == *"KUBE_CONTEXT"* ]]
+  assert_output_has "KUBE_CONTEXT"
 }
 
 @test "existing does not require VM_* keys" {
   write_cfg PROVIDER=existing KUBE_CONTEXT=my-ctx GATEWAY_LOCAL_PORT=8080 NAMESPACE=ns
   run_cfg 'config_print'
   [ "$status" -eq 0 ]
-  [[ "$output" == *"KUBE_CONTEXT=my-ctx"* ]]
-  [[ "$output" == *"VM_NAME="* ]]
+  assert_output_has "KUBE_CONTEXT=my-ctx"
+  assert_output_has "VM_NAME="
 }
 
 @test "a CHANGE_ME value dies naming its key" {
   lima_cfg VM_NAME=CHANGE_ME
   run_cfg
   [ "$status" -eq 1 ]
-  [[ "$output" == *"VM_NAME"* ]]
-  [[ "$output" == *"CHANGE_ME"* ]]
+  assert_output_has "VM_NAME"
+  assert_output_has "CHANGE_ME"
 }
 
 @test "an empty required key dies naming it" {
   lima_cfg NAMESPACE=
   run_cfg
   [ "$status" -eq 1 ]
-  [[ "$output" == *"NAMESPACE"* ]]
+  assert_output_has "NAMESPACE"
 }
 
 @test "libvirt requires LIBVIRT_HOST defined but empty is valid" {
   lima_cfg PROVIDER=libvirt LIBVIRT_HOST=
   run_cfg 'config_print'
   [ "$status" -eq 0 ]
-  [[ "$output" == *"LIBVIRT_HOST="* ]]
+  assert_output_has "LIBVIRT_HOST="
 }
 
 @test "libvirt with LIBVIRT_HOST undefined dies naming it" {
@@ -78,25 +80,25 @@ lima_cfg() {
     GATEWAY_LOCAL_PORT=8080 NAMESPACE=ns
   run_cfg
   [ "$status" -eq 1 ]
-  [[ "$output" == *"LIBVIRT_HOST"* ]]
+  assert_output_has "LIBVIRT_HOST"
 }
 
 @test "libvirt LIBVIRT_HOST=CHANGE_ME dies" {
   lima_cfg PROVIDER=libvirt LIBVIRT_HOST=CHANGE_ME
   run_cfg
   [ "$status" -eq 1 ]
-  [[ "$output" == *"LIBVIRT_HOST"* ]]
+  assert_output_has "LIBVIRT_HOST"
 }
 
 @test "VM_CPUS must be a positive integer" {
   lima_cfg VM_CPUS=four
   run_cfg
   [ "$status" -eq 1 ]
-  [[ "$output" == *"VM_CPUS"* ]]
+  assert_output_has "VM_CPUS"
   lima_cfg VM_CPUS=0
   run_cfg
   [ "$status" -eq 1 ]
-  [[ "$output" == *"VM_CPUS"* ]]
+  assert_output_has "VM_CPUS"
 }
 
 @test "GATEWAY_LOCAL_PORT must be an integer in 1-65535" {
@@ -104,7 +106,7 @@ lima_cfg() {
     lima_cfg GATEWAY_LOCAL_PORT=$bad
     run_cfg
     [ "$status" -eq 1 ]
-    [[ "$output" == *"GATEWAY_LOCAL_PORT"* ]]
+    assert_output_has "GATEWAY_LOCAL_PORT"
   done
 }
 
@@ -120,15 +122,15 @@ lima_cfg() {
   cp "$REPO_ROOT/demos/routing-policy/config.example.env" "$DEMO/config.local.env"
   run_cfg 'config_print'
   [ "$status" -eq 0 ]
-  [[ "$output" == *"PROVIDER=lima"* ]]
-  [[ "$output" == *"VM_NAME=kinference-playground"* ]]
-  [[ "$output" == *"GATEWAY_LOCAL_PORT=8080"* ]]
+  assert_output_has "PROVIDER=lima"
+  assert_output_has "VM_NAME=kinference-playground"
+  assert_output_has "GATEWAY_LOCAL_PORT=8080"
 }
 
 @test "config_print dies if config_load was not called" {
   run bash -c "source '$REPO_ROOT/lib/common.sh'; source '$REPO_ROOT/lib/config.sh'; config_print" 2>&1
   [ "$status" -eq 1 ]
-  [[ "$output" == *"config_load"* ]]
+  assert_output_has "config_load"
 }
 
 @test "config.example.env with PROVIDER=existing dies naming KUBE_CONTEXT" {
@@ -136,7 +138,7 @@ lima_cfg() {
   printf 'PROVIDER=existing\n' >> "$DEMO/config.local.env"
   run_cfg
   [ "$status" -eq 1 ]
-  [[ "$output" == *"KUBE_CONTEXT"* ]]
+  assert_output_has "KUBE_CONTEXT"
 }
 
 @test "VM_MEMORY and VM_DISK must be <n>GiB" {
@@ -144,10 +146,11 @@ lima_cfg() {
     lima_cfg VM_MEMORY=$bad
     run_cfg
     [ "$status" -eq 1 ]
-    [[ "$output" == *"VM_MEMORY"* && "$output" == *"GiB"* ]]
+    assert_output_has "VM_MEMORY"
+    assert_output_has "GiB"
     lima_cfg VM_DISK=$bad
     run_cfg
     [ "$status" -eq 1 ]
-    [[ "$output" == *"VM_DISK"* ]]
+    assert_output_has "VM_DISK"
   done
 }

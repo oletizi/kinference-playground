@@ -55,10 +55,10 @@ prereqs() {
 @test "platform_id on Darwin x86_64 dies naming it and listing the supported platforms" {
   STUB_UNAME_S=Darwin STUB_UNAME_M=x86_64 stubbed platform_id
   [ "$status" -eq 1 ]
-  [[ "$output" == *"Darwin x86_64"* ]]
-  [[ "$output" == *"darwin-arm64"* ]]
-  [[ "$output" == *"linux-amd64"* ]]
-  [[ "$output" == *"linux-arm64"* ]]
+  assert_output_has "Darwin x86_64"
+  assert_output_has "darwin-arm64"
+  assert_output_has "linux-amd64"
+  assert_output_has "linux-arm64"
 }
 
 @test "kinfctl_install with matching checksums installs the binary" {
@@ -76,7 +76,7 @@ prereqs() {
     STUB_CURL_SHA256_BODY="$BAD_SHA  kinfctl-9.9.9-linux-amd64" STUB_CURL_BINARY_BODY=fake-binary
   stubbed "kinfctl_install '$WORK/bin'"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"checksum"* ]]
+  assert_output_has "checksum"
   [ ! -e "$WORK/bin/kinfctl" ]
 }
 
@@ -85,7 +85,7 @@ prereqs() {
     STUB_CURL_SHA256_BODY="$BAD_SHA  kinfctl-9.9.9-linux-amd64" STUB_CURL_BINARY_BODY=fake-binary
   stubbed "kinfctl_install '$WORK/bin'"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"pins.env"* ]]
+  assert_output_has "pins.env"
   [ ! -e "$WORK/bin/kinfctl" ]
 }
 
@@ -102,7 +102,17 @@ prereqs() {
   fake_tools kubectl
   prereqs "PROVIDER=existing; LIBVIRT_HOST=; prereqs_check"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"helm"* ]]; [[ "$output" == *"jq"* ]]; [[ "$output" == *"just"* ]]
+  assert_output_lacks "kubectl"
+  # Every tool absent from the system directories on this PATH must be named.
+  # Some systems ship jq or curl in /usr/bin; there they are not missing.
+  local t
+  for t in helm jq curl just; do
+    if PATH=/usr/bin:/bin command -v "$t" >/dev/null; then
+      assert_output_lacks " $t"
+    else
+      assert_output_has "$t"
+    fi
+  done
 }
 
 @test "prereqs_check for existing needs only the always-local tools" {
@@ -115,15 +125,16 @@ prereqs() {
   fake_tools kubectl helm jq curl just
   prereqs "PROVIDER=lima; LIBVIRT_HOST=; prereqs_check"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"limactl"* ]]
+  assert_output_has "limactl"
 }
 
 @test "prereqs_check for local libvirt names the missing libvirt tools" {
   fake_tools kubectl helm jq curl just virsh
   prereqs "PROVIDER=libvirt; LIBVIRT_HOST=; prereqs_check"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"virt-install"* ]]; [[ "$output" == *"qemu-img"* ]]
-  [[ "$output" == *"cloud-localds"* ]]
+  assert_output_has "virt-install"
+  assert_output_has "qemu-img"
+  assert_output_has "cloud-localds"
 }
 
 @test "remote libvirt passes with no local virsh when the host has everything" {
@@ -141,15 +152,16 @@ prereqs() {
   export STUB_SSH_OUT='missing:virsh\nmissing:/dev/kvm'
   prereqs "PROVIDER=libvirt; LIBVIRT_HOST=me@kvm-box; prereqs_check"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"me@kvm-box"* ]]
-  [[ "$output" == *"virsh"* ]]; [[ "$output" == *"/dev/kvm"* ]]
+  assert_output_has "me@kvm-box"
+  assert_output_has "virsh"
+  assert_output_has "/dev/kvm"
 }
 
 @test "remote libvirt needs local ssh" {
   fake_tools kubectl helm jq curl just
   prereqs "PROVIDER=libvirt; LIBVIRT_HOST=me@kvm-box; prereqs_check"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"ssh"* ]]
+  assert_output_has "ssh"
 }
 
 @test "local libvirt dies naming a missing kvm device along with missing tools" {
@@ -157,8 +169,8 @@ prereqs() {
   rm -f "$KVM_DEVICE"
   prereqs "PROVIDER=libvirt; LIBVIRT_HOST=; prereqs_check"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"cloud-localds"* ]]
-  [[ "$output" == *"$KVM_DEVICE"* ]]
+  assert_output_has "cloud-localds"
+  assert_output_has "$KVM_DEVICE"
 }
 
 @test "local libvirt passes when all four tools and the kvm device exist" {
@@ -172,8 +184,8 @@ prereqs() {
   export STUB_UNAME_S=Darwin STUB_UNAME_M=x86_64
   prereqs "PROVIDER=existing; LIBVIRT_HOST=; prereqs_check"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"Darwin x86_64"* ]]
-  [[ "$output" == *"no kinfctl release"* ]]
+  assert_output_has "Darwin x86_64"
+  assert_output_has "no kinfctl release"
 }
 
 @test "kinfctl_install leaves no temp directory behind on failure" {
