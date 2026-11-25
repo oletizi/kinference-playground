@@ -43,6 +43,12 @@ vllm:num_requests_waiting{model_name=\"sim-model\"} $2" "$1"
   scn "$RUNNER; wait_idle copy-a 0"
   assert_eq changed "${lines[${#lines[@]}-1]}"
   rm -f "$STUB_FIXTURES"/curl/*
+  # Idle on a pair's second read only is not yet settled either.
+  simq 1 0 1; simq 2 0 0
+  kmetrics 1 0 0; kmetrics 2 0 0
+  scn "$RUNNER; wait_idle copy-a 0"
+  assert_eq changed "${lines[${#lines[@]}-1]}"
+  rm -f "$STUB_FIXTURES"/curl/*
   simq 1 2 1; simq 2 1 1; simq 3 0 0; simq 4 0 0
   kmetrics 1 1 0; kmetrics 2 0.5 0; kmetrics 3 0 0; kmetrics 4 0 0
   scn "$RUNNER; wait_idle copy-a 60"
