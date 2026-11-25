@@ -455,6 +455,13 @@ deletes nothing and lists each refusal. That protects a cluster that is not as d
 as it should be: deleting a namespace deletes everything in it. The record is kept,
 so after you deal with the listed objects you can run `uninstall` again.
 
+`cluster-down` deletes the VM and its kubeconfig. Other files stay in
+`demos/routing-policy/.state/`, among them what the playground downloaded (`kinfctl`
+and the Gateway API manifest, kept for the next run) and the pool objects the last
+`policy-check` read. To remove them too, delete `demos/routing-policy/.state/` after
+`cluster-down`. With `lima`, Lima keeps
+the downloaded Ubuntu image in its own cache; `limactl prune` removes it.
+
 ## Troubleshooting
 
 - **A scenario was killed with SIGKILL and left `kubectl port-forward` processes
