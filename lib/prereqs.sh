@@ -11,6 +11,8 @@
 _PREREQS_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 KINFCTL_RELEASES_URL="https://github.com/Kinference-AI/kinference-releases/releases/download"
 LIBVIRT_TOOLS=(virsh virt-install qemu-img cloud-localds)
+# Device checked for local libvirt (tests override it).
+KVM_DEVICE="${KVM_DEVICE:-/dev/kvm}"
 
 platform_id() {
   local os arch
@@ -19,7 +21,7 @@ platform_id() {
     "Darwin arm64") echo darwin-arm64 ;;
     "Linux x86_64") echo linux-amd64 ;;
     "Linux aarch64"|"Linux arm64") echo linux-arm64 ;;
-    *) die "unsupported platform: $os $arch; supported platforms are darwin-arm64, linux-amd64, linux-arm64" ;;
+    *) die "unsupported platform: $os $arch; no kinfctl release exists for it. Supported platforms are darwin-arm64, linux-amd64, linux-arm64" ;;
   esac
 }
 
@@ -28,13 +30,14 @@ _remote_libvirt_missing() {
   local script out
   script="for t in ${LIBVIRT_TOOLS[*]}; do command -v \"\$t\" >/dev/null 2>&1 || echo \"missing:\$t\"; done
 [ -e /dev/kvm ] || echo \"missing:/dev/kvm\""
-  out="$(printf '%s\n' "$script" | ssh -o BatchMode=yes "$LIBVIRT_HOST" bash -s)" ||
+  out="$(printf '%s\n' "$script" | ssh -o BatchMode=yes -- "$LIBVIRT_HOST" bash -s)" ||
     die "cannot run commands on LIBVIRT_HOST '$LIBVIRT_HOST' over ssh (BatchMode, so key-based login is required)"
   printf '%s\n' "$out" | sed -n 's/^missing://p'
 }
 
 prereqs_check() {
-  local local_tools=(kubectl helm jq curl just) missing
+  local local_tools=(kubectl helm jq curl just) t missing=()
+  platform_id >/dev/null
   [ -n "${PROVIDER:-}" ] || die "prereqs_check: PROVIDER is not set; call config_load first"
   case "$PROVIDER" in
     lima) local_tools+=(limactl) ;;
@@ -43,11 +46,19 @@ prereqs_check() {
     existing) ;;
     *) die "prereqs_check: PROVIDER='$PROVIDER' is not valid; use one of: lima, libvirt, existing" ;;
   esac
-  need "${local_tools[@]}"
+  for t in "${local_tools[@]}"; do
+    command -v "$t" >/dev/null 2>&1 || missing+=("$t")
+  done
+  if [ "$PROVIDER" = libvirt ] && [ -z "${LIBVIRT_HOST-}" ] && [ ! -e "$KVM_DEVICE" ]; then
+    missing+=("$KVM_DEVICE")
+  fi
+  if [ "${#missing[@]}" -gt 0 ]; then
+    die "missing required tool(s): ${missing[*]}"
+  fi
   if [ "$PROVIDER" = libvirt ] && [ -n "${LIBVIRT_HOST-}" ]; then
-    missing="$(_remote_libvirt_missing | tr '\n' ' ')"
-    if [ -n "${missing// /}" ]; then
-      die "missing on LIBVIRT_HOST $LIBVIRT_HOST: ${missing% }"
+    missing_remote="$(_remote_libvirt_missing | tr '\n' ' ')"
+    if [ -n "${missing_remote// /}" ]; then
+      die "missing on LIBVIRT_HOST $LIBVIRT_HOST: ${missing_remote% }"
     fi
   fi
 }
@@ -77,7 +88,8 @@ kinfctl_install() {
   asset="kinfctl-$KINFCTL_VERSION-$platform"
   url="$KINFCTL_RELEASES_URL/v$KINFCTL_VERSION/$asset"
   mkdir -p "$dest"
-  tmp="$(mktemp -d)"
+  tmp="$(mktemp -d "$dest/.kinfctl.XXXXXX")"
+  trap 'rm -rf "$tmp"' EXIT INT TERM
   curl -fsSL --retry 3 -o "$tmp/$asset" "$url" || { rm -rf "$tmp"; die "download failed: $url"; }
   curl -fsSL --retry 3 -o "$tmp/$asset.sha256" "$url.sha256" || { rm -rf "$tmp"; die "download failed: $url.sha256"; }
   got="$(_sha256_of "$tmp/$asset")"
@@ -93,5 +105,6 @@ kinfctl_install() {
   chmod +x "$tmp/$asset"
   mv "$tmp/$asset" "$dest/kinfctl"
   rm -rf "$tmp"
+  trap - EXIT INT TERM
   log "installed kinfctl $KINFCTL_VERSION to $dest/kinfctl"
 }

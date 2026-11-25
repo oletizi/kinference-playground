@@ -17,6 +17,9 @@ KINFCTL_SHA256_LINUX_AMD64=$GOOD_SHA
 KINFCTL_SHA256_LINUX_ARM64=$GOOD_SHA
 EOF
   export PINS_FILE="$PINS"
+  # prereqs_check checks the platform first; fake a supported one.
+  export STUB_UNAME_S=Linux STUB_UNAME_M=x86_64
+  export KVM_DEVICE="$WORK/kvm"; : > "$KVM_DEVICE"
 }
 
 teardown() { rm -rf "$WORK"; }
@@ -24,6 +27,7 @@ teardown() { rm -rf "$WORK"; }
 # fake_tools <name>...: put do-nothing executables on the fake PATH.
 fake_tools() {
   local t
+  [ -e "$FAKEBIN/uname" ] || ln -s "$REPO_ROOT/test/stubs/uname" "$FAKEBIN/uname"
   for t in "$@"; do printf '#!/bin/sh\nexit 0\n' > "$FAKEBIN/$t"; chmod +x "$FAKEBIN/$t"; done
 }
 
@@ -127,7 +131,7 @@ prereqs() {
   ln -s "$REPO_ROOT/test/stubs/ssh" "$FAKEBIN/ssh"
   prereqs "PROVIDER=libvirt; LIBVIRT_HOST=me@kvm-box; prereqs_check"
   [ "$status" -eq 0 ]
-  grep -q -e '-o BatchMode=yes me@kvm-box' "$STUB_SSH_LOG"
+  grep -q -e '-o BatchMode=yes -- me@kvm-box' "$STUB_SSH_LOG"
   [ "$(grep -c '^ARGS' "$STUB_SSH_LOG")" -eq 1 ]
 }
 
@@ -146,4 +150,36 @@ prereqs() {
   prereqs "PROVIDER=libvirt; LIBVIRT_HOST=me@kvm-box; prereqs_check"
   [ "$status" -eq 1 ]
   [[ "$output" == *"ssh"* ]]
+}
+
+@test "local libvirt dies naming a missing kvm device along with missing tools" {
+  fake_tools kubectl helm jq curl just virsh virt-install qemu-img
+  rm -f "$KVM_DEVICE"
+  prereqs "PROVIDER=libvirt; LIBVIRT_HOST=; prereqs_check"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"cloud-localds"* ]]
+  [[ "$output" == *"$KVM_DEVICE"* ]]
+}
+
+@test "local libvirt passes when all four tools and the kvm device exist" {
+  fake_tools kubectl helm jq curl just virsh virt-install qemu-img cloud-localds
+  prereqs "PROVIDER=libvirt; LIBVIRT_HOST=; prereqs_check"
+  [ "$status" -eq 0 ]
+}
+
+@test "prereqs_check fails early on an unsupported platform, before tool checks" {
+  fake_tools kubectl
+  export STUB_UNAME_S=Darwin STUB_UNAME_M=x86_64
+  prereqs "PROVIDER=existing; LIBVIRT_HOST=; prereqs_check"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Darwin x86_64"* ]]
+  [[ "$output" == *"no kinfctl release"* ]]
+}
+
+@test "kinfctl_install leaves no temp directory behind on failure" {
+  export STUB_UNAME_S=Linux STUB_UNAME_M=x86_64 STUB_SHA256=$GOOD_SHA \
+    STUB_CURL_SHA256_BODY="$BAD_SHA" STUB_CURL_BINARY_BODY=fake-binary
+  stubbed "kinfctl_install '$WORK/bin'"
+  [ "$status" -eq 1 ]
+  [ -z "$(ls -A "$WORK/bin")" ]
 }
