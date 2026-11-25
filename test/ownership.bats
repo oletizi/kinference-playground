@@ -1,0 +1,113 @@
+load ownership_helpers
+
+# --- own_preflight ---------------------------------------------------------
+
+@test "preflight passes on an empty cluster and issues only read calls" {
+  releases; crds
+  own 'own_preflight ctx-a kpg'
+  [ "$status" -eq 0 ]
+  no_mutating_calls
+  grep -q -- '--context ctx-a' "$STUB_CALL_LOG"
+  grep -q -- '--kube-context ctx-a' "$STUB_CALL_LOG"
+}
+
+@test "preflight ignores releases and CRDs outside the inventory" {
+  releases redis:default:redis-19.0.1
+  crds certificates.cert-manager.io
+  own 'own_preflight ctx-a kpg'
+  [ "$status" -eq 0 ]
+}
+
+@test "preflight dies on a foreign Kinference release and mutates nothing" {
+  releases kinference:default:kinference-0.1.0-alpha.8
+  crds
+  own 'own_preflight ctx-a kpg'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"helmrelease/default/kinference"* ]]
+  no_mutating_calls
+}
+
+@test "preflight lists every conflict, not just the first" {
+  ns_exists kpg
+  releases kinference:default:kinference-0.1.0-alpha.8 gw:infra:gateway-crds-0.1.0-alpha.7
+  crds inferencepolicies.kinference.buoyant.io httproutes.gateway.networking.k8s.io \
+    gatewaybackends.gateway.linkerd.io
+  own 'own_preflight ctx-a kpg'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"namespace/kpg"* ]]
+  [[ "$output" == *"helmrelease/default/kinference"* ]]
+  [[ "$output" == *"helmrelease/infra/gw"* ]]
+  [[ "$output" == *"crd/inferencepolicies.kinference.buoyant.io"* ]]
+  [[ "$output" == *"crd/httproutes.gateway.networking.k8s.io"* ]]
+  [[ "$output" == *"crd/gatewaybackends.gateway.linkerd.io"* ]]
+  [[ "$output" == *"6 conflict"* ]]
+  no_mutating_calls
+}
+
+@test "preflight passes on the playground's own earlier install" {
+  ns_exists kpg
+  record namespace/kpg helmrelease/kpg/kinference helmrelease/kpg/kinference-crds \
+    crd/inferencepolicies.kinference.buoyant.io crd/httproutes.gateway.networking.k8s.io
+  releases kinference:kpg:kinference-0.1.0-alpha.8 kinference-crds:kpg:kinference-crds-0.1.0-alpha.8
+  crds inferencepolicies.kinference.buoyant.io httproutes.gateway.networking.k8s.io
+  own 'own_preflight ctx-a kpg'
+  [ "$status" -eq 0 ]
+  no_mutating_calls
+}
+
+@test "preflight flags only the unrecorded items next to a recorded install" {
+  ns_exists kpg
+  record namespace/kpg helmrelease/kpg/kinference
+  releases kinference:kpg:kinference-0.1.0-alpha.8 gateway:kpg:gateway-0.1.0-alpha.7
+  crds inferencepolicies.kinference.buoyant.io
+  own 'own_preflight ctx-a kpg'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"helmrelease/kpg/gateway"* ]]
+  [[ "$output" == *"crd/inferencepolicies.kinference.buoyant.io"* ]]
+  [[ "$output" != *"helmrelease/kpg/kinference:"* ]]
+  [[ "$output" == *"2 conflict"* ]]
+}
+
+@test "preflight refuses an ownership ConfigMap the playground did not label" {
+  reply kubectl "get configmap kinference-playground-owned -n kpg --ignore-not-found -o json" \
+    '{"metadata":{"name":"kinference-playground-owned"},"data":{"entries":"namespace/kpg"}}'
+  releases; crds
+  own 'own_preflight ctx-a kpg'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"not labelled"* ]]
+}
+
+@test "preflight dies when helm output is not a release list" {
+  reply helm "list -A -a -o json" 'not json'
+  crds
+  own 'own_preflight ctx-a kpg'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"helm list"* ]]
+}
+
+@test "library functions leave no traps set" {
+  releases; crds
+  own 'trap "echo caller" EXIT; own_preflight ctx-a kpg; trap -p EXIT'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"echo caller"* ]]
+}
+
+# --- own_record ------------------------------------------------------------
+
+@test "own_record appends new entries once and labels the ConfigMap" {
+  record namespace/kpg
+  own 'own_record ctx-a helmrelease/kpg/kinference namespace/kpg crd/x.kinference.buoyant.io'
+  [ "$status" -eq 0 ]
+  grep -q 'kubectl --context ctx-a apply -f -' "$STUB_CALL_LOG"
+  run jq -r '.data.entries' "$STUB_CALL_LOG.stdin"
+  [ "$output" = "$(printf '%s\n' namespace/kpg helmrelease/kpg/kinference crd/x.kinference.buoyant.io)" ]
+  run jq -r '.metadata | "\(.namespace) \(.name) \(.labels["app.kubernetes.io/managed-by"])"' "$STUB_CALL_LOG.stdin"
+  [ "$output" = "kpg kinference-playground-owned kinference-playground" ]
+}
+
+@test "own_record rejects a malformed entry and writes nothing" {
+  own 'own_record ctx-a helmrelease/only-name'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"helmrelease/only-name"* ]]
+  no_mutating_calls
+}

@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# Ownership record and conflict checks. Source this (after lib/common.sh); do not execute.
+#
+#   own_preflight <ctx> <ns>     read-only: die listing every inventory item that exists
+#                                without the playground's record (a conflict)
+#   own_record <ctx> <entry>...  add entries to the ownership record (needs NAMESPACE)
+#   own_cleanup <ctx>            delete only recorded objects (lib/ownership_cleanup.sh)
+#
+# PROVIDER=existing means a dedicated, disposable cluster: the playground does
+# not coexist with another Kinference or gateway installation, so anything in
+# the inventory below that the playground did not record stops the install.
+#
+# The ownership record is the ConfigMap kinference-playground-owned in the
+# playground namespace (NAMESPACE), labelled
+# app.kubernetes.io/managed-by=kinference-playground. Its data key "entries"
+# holds one entry per line, in one of these forms:
+#   helmrelease/<namespace>/<release>   a Helm release
+#   namespace/<name>                    a namespace
+#   crd/<name>                          a CustomResourceDefinition
+#   <resource>/<namespace>/<name>       any other namespaced object; <resource> is
+#                                       a name kubectl get accepts (deployments.apps),
+#                                       for a custom resource its CRD name
+#   <resource>/<name>                   any other cluster-scoped object
+# e.g. crd/inferencepolicies.kinference.buoyant.io,
+#      inferencepolicies.kinference.buoyant.io/kpg/route-by-model.
+
+# --- Inventory: what install creates (one place; install and cleanup reuse it) ---
+
+OWN_RECORD_NAME=kinference-playground-owned
+OWN_MANAGED_BY=kinference-playground
+
+# Helm charts install uses. Each is installed as a release named after its chart,
+# in the playground namespace. A release of any of these charts anywhere in the
+# cluster, or a release with one of these names in the playground namespace, is
+# a conflict unless recorded. Order: the order install applies them.
+OWN_HELM_CHARTS=(gateway-crds gateway kinference-crds kinference)
+
+# CRD API groups install brings in. A CRD whose group is one of these, or ends
+# in ".<group>", is a conflict unless recorded.
+#   gateway.networking.k8s.io  Gateway API standard-install.yaml (GWAPI_VERSION)
+#   gateway.linkerd.io         the gateway-crds chart (GatewayBackend)
+#   kinference.buoyant.io      the kinference-crds chart (InferencePolicy and others)
+OWN_CRD_GROUPS=(gateway.networking.k8s.io gateway.linkerd.io kinference.buoyant.io)
+
+# Every playground namespace is recorded as namespace/<name>; install only ever
+# creates its own namespace (the configured NAMESPACE), so an unrecorded
+# NAMESPACE that already exists is a conflict.
+
+# --- helpers ---
+
+_OWN_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# _own_in <word> <list>...: true if <word> is one of <list>.
+_own_in() {
+  local w="$1" x
+  shift
+  for x in "$@"; do [ "$x" = "$w" ] && return 0; done
+  return 1
+}
+
+# _own_recorded <entry> <entries>: true if <entry> is a line of <entries>.
+_own_recorded() { grep -Fxq -- "$1" <<<"$2"; }
+
+# _own_valid_entry <entry>: true if <entry> has one of the documented forms.
+_own_valid_entry() {
+  local seg='[a-z0-9]([-a-z0-9.]*[a-z0-9])?'
+  [[ "$1" =~ ^helmrelease/$seg/$seg$ ]] && return 0
+  [[ "$1" =~ ^helmrelease/ ]] && return 1
+  [[ "$1" =~ ^(namespace|crd)/$seg$ ]] && return 0
+  [[ "$1" =~ ^(namespace|crd)/ ]] && return 1
+  [[ "$1" =~ ^$seg/$seg(/$seg)?$ ]]
+}
+
+# _own_read_record <ctx> <ns>: print the recorded entries, one per line; nothing
+# if the ConfigMap does not exist. Dies if it exists without the playground's label.
+_own_read_record() {
+  local ctx="$1" ns="$2" json
+  json="$(kubectl --context "$ctx" get configmap "$OWN_RECORD_NAME" -n "$ns" --ignore-not-found -o json)" ||
+    die "cannot read ConfigMap $OWN_RECORD_NAME in namespace $ns (context $ctx)"
+  [ -n "$json" ] || return 0
+  jq -e --arg m "$OWN_MANAGED_BY" '.metadata.labels["app.kubernetes.io/managed-by"] == $m' \
+    >/dev/null 2>&1 <<<"$json" ||
+    die "ConfigMap $OWN_RECORD_NAME in namespace $ns is not labelled app.kubernetes.io/managed-by=$OWN_MANAGED_BY; the playground did not write it. Use a dedicated cluster or remove it"
+  jq -e '.data.entries | type == "string"' >/dev/null <<<"$json" ||
+    die "ConfigMap $OWN_RECORD_NAME in namespace $ns has no data.entries"
+  jq -r '.data.entries' <<<"$json" | grep -v '^$' || true
+}
+
+# --- own_preflight ---
+
+own_preflight() {
+  local ctx="${1:-}" ns="${2:-}" rec json name rns chart crd group g conflicts=() c
+  [ -n "$ctx" ] && [ -n "$ns" ] || die "usage: own_preflight <kube-context> <namespace>"
+  rec="$(_own_read_record "$ctx" "$ns")" || exit 1
+
+  json="$(kubectl --context "$ctx" get namespace "$ns" --ignore-not-found -o name)" ||
+    die "cannot read namespace $ns (context $ctx)"
+  if [ -n "$json" ] && ! _own_recorded "namespace/$ns" "$rec"; then
+    conflicts+=("namespace/$ns: exists and the playground did not create it")
+  fi
+
+  json="$(helm --kube-context "$ctx" list -A -a -o json)" || die "helm list failed (context $ctx)"
+  jq -e 'type == "array"' >/dev/null 2>&1 <<<"$json" ||
+    die "helm list -A -o json did not return a release list (context $ctx)"
+  while IFS=$'\t' read -r name rns chart; do
+    [ -n "$name" ] || continue
+    chart="${chart%-[0-9]*}" # the chart field is <chart>-<version>
+    if _own_in "$chart" "${OWN_HELM_CHARTS[@]}" ||
+      { [ "$rns" = "$ns" ] && _own_in "$name" "${OWN_HELM_CHARTS[@]}"; }; then
+      _own_recorded "helmrelease/$rns/$name" "$rec" ||
+        conflicts+=("helmrelease/$rns/$name: Helm release of chart $chart that the playground did not install")
+    fi
+  done <<<"$(jq -r '.[] | [.name, .namespace, .chart] | @tsv' <<<"$json")"
+
+  json="$(kubectl --context "$ctx" get crd -o json)" || die "cannot list CRDs (context $ctx)"
+  jq -e '.items | type == "array"' >/dev/null 2>&1 <<<"$json" ||
+    die "kubectl get crd -o json did not return a CRD list (context $ctx)"
+  while IFS=$'\t' read -r crd group; do
+    [ -n "$crd" ] || continue
+    for g in "${OWN_CRD_GROUPS[@]}"; do
+      if [ "$group" = "$g" ] || [[ "$group" == *".$g" ]]; then
+        _own_recorded "crd/$crd" "$rec" ||
+          conflicts+=("crd/$crd: CRD in API group $group that the playground did not install")
+        break
+      fi
+    done
+  done <<<"$(jq -r '.items[] | [.metadata.name, .spec.group] | @tsv' <<<"$json")"
+
+  [ "${#conflicts[@]}" -eq 0 ] && return 0
+  for c in "${conflicts[@]}"; do printf '  %s\n' "$c" >&2; done
+  die "${#conflicts[@]} conflict(s) in context $ctx (listed above). The playground needs a dedicated, disposable cluster: it does not run next to another Kinference or gateway installation. Remove these objects or point KUBE_CONTEXT at another cluster"
+}
+
+# --- own_record ---
+
+own_record() {
+  local ctx="${1:-}" e rec bad=() manifest
+  [ "$#" -ge 2 ] && [ -n "$ctx" ] || die "usage: own_record <kube-context> <entry>..."
+  shift
+  [ -n "${NAMESPACE:-}" ] || die "own_record: NAMESPACE is not set; call config_load first"
+  for e in "$@"; do _own_valid_entry "$e" || bad+=("$e"); done
+  [ "${#bad[@]}" -eq 0 ] || die "own_record: malformed entr(y/ies): ${bad[*]} (see the forms in lib/ownership.sh)"
+  rec="$(_own_read_record "$ctx" "$NAMESPACE")" || exit 1
+  for e in "$@"; do
+    _own_recorded "$e" "$rec" && continue
+    if [ -n "$rec" ]; then rec+=$'\n'"$e"; else rec="$e"; fi
+  done
+  manifest="$(jq -n --arg n "$OWN_RECORD_NAME" --arg ns "$NAMESPACE" --arg m "$OWN_MANAGED_BY" \
+    --arg e "$rec"$'\n' '{apiVersion: "v1", kind: "ConfigMap",
+      metadata: {name: $n, namespace: $ns, labels: {"app.kubernetes.io/managed-by": $m}},
+      data: {entries: $e}}')"
+  kubectl --context "$ctx" apply -f - >/dev/null <<<"$manifest" ||
+    die "cannot write ConfigMap $OWN_RECORD_NAME in namespace $NAMESPACE (context $ctx); does the namespace exist?"
+}
+
+# shellcheck source=lib/ownership_cleanup.sh
+source "$_OWN_LIB/ownership_cleanup.sh"
