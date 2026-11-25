@@ -55,3 +55,29 @@ The VM is marked as the playground's (a Lima template param, or the libvirt doma
 title `kinference-playground`). If a VM named `VM_NAME` exists without that marker,
 `cluster-up` and `cluster-down` stop and leave it alone; choose another `VM_NAME`.
 Running `cluster-up` on the playground's running VM reuses it.
+
+## The policy
+
+The example policy is [`policies/listing-1.yaml`](policies/listing-1.yaml): requests from
+the `research` tenant (the `x-tenant` header, which the client sets; it is not
+authentication) are served only by the local simulator copies, never the provider
+stand-in, and a copy with more than two queued prompts is skipped.
+
+```bash
+just demo routing-policy policy-check   # kinfctl check, alone and against the installed pool
+just demo routing-policy policy-apply   # check, apply, attach to the pool, wait until in effect
+just demo routing-policy status         # what is installed and which policy is in effect
+just demo routing-policy listing        # the policy's rules, as the article prints them
+```
+
+Each command takes another policy file as an argument, for example
+`just demo routing-policy policy-check policies/mistakes/unknown-model.yaml`. The files in
+`policies/mistakes/` are deliberately wrong; each says what is wrong in its first lines,
+and `policy-check` shows what `kinfctl` reports about it. `policy-check` prints
+`kinfctl`'s own output and fails if `kinfctl` did not actually check an
+`InferencePolicy` from the file.
+
+`policy-apply` sets the pool's `spec.policyRef`; running `install` again leaves it set.
+`status` reports `attached=yes` when the pool's `policyRef` names the policy, and
+`adopted=yes` when Kinference has accepted the policy's current version (its
+`Accepted` condition is true for the latest generation).
