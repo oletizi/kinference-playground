@@ -31,8 +31,8 @@ Each demo is self-contained under `demos/<name>/` with its own README, which tak
 from prerequisites through the cluster, the policy, the scenarios and cleanup. Local
 settings go in `config.local.env` and runtime state in `.state/`; both are git-ignored.
 
-Platforms: macOS arm64 (with Lima), Linux amd64 or arm64 (with libvirt, local or on a
-remote host over SSH), or any dedicated, disposable Kubernetes cluster you already have.
+Platforms: macOS arm64 (with Lima, or a remote libvirt host over SSH), Linux amd64 or
+arm64 (with libvirt, local or on a remote host over SSH), or any dedicated, disposable Kubernetes cluster you already have.
 Intel Macs are not supported, because `kinfctl` has no release for them.
 
 Versions are pinned in `demos/routing-policy/pins.env`; they are the versions the

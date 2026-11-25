@@ -4,7 +4,7 @@ set shell := ["bash", "-cu"]
 demos:
     @ls -1 demos
 
-# Run a demo target, e.g. `just demo routing-policy up`
+# Run a demo target, e.g. `just demo routing-policy config`
 demo NAME TARGET *ARGS:
     @just --justfile demos/{{NAME}}/Justfile --working-directory demos/{{NAME}} {{TARGET}} {{ARGS}}
 

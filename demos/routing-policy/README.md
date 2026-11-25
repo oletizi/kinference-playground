@@ -23,7 +23,10 @@ It is the companion to an article about Kinference routing policy. You do not ne
 article to use it, but the article explains what Listing 1 is for.
 
 All commands below run from the repository root with `just demo routing-policy <target>`.
-To list the targets: `just demo routing-policy default`.
+To list the targets: `just demo routing-policy default`. Policy file arguments (for
+`policy-check`, `policy-apply` and `listing`) are relative to `demos/routing-policy/`,
+because that is where the demo's Justfile runs: write `policies/my-policy.yaml`, not
+`demos/routing-policy/policies/my-policy.yaml`.
 
 ## Pinned versions
 
@@ -47,7 +50,7 @@ Pick one way to get a cluster. `PROVIDER` in your config says which.
 | `PROVIDER` | Where it runs | You need |
 |------------|---------------|----------|
 | `lima` | a VM on a macOS arm64 laptop | [Lima](https://lima-vm.io/) (`limactl`) |
-| `libvirt` | a VM on Linux (amd64 or arm64), on this machine or on a remote libvirt host over SSH | `virsh`, `virt-install`, `qemu-img`, `cloud-localds` and `/dev/kvm` (on the remote host when you use one) |
+| `libvirt` | a VM on Linux (amd64 or arm64) with libvirt on this machine, or on a remote libvirt host over SSH, which also works from macOS | locally: `virsh`, `virt-install`, `qemu-img`, `cloud-localds` and `/dev/kvm`; for a remote host: a local `ssh`, with those tools and `/dev/kvm` on the host |
 | `existing` | a cluster you already have | a dedicated, disposable cluster |
 
 For every provider you also need `just`, `kubectl`, `helm` (version 3 or 4), `jq` and
@@ -169,8 +172,9 @@ just demo routing-policy policy-check
 
 `policy-check` runs `kinfctl check` twice and prints `kinfctl`'s own output: on the
 policy alone, then against the pool installed in your cluster. The second half needs
-`install` first, because `kinfctl` reads the pool's destinations from the cluster;
-without an installed demo only the first half runs. It fails if `kinfctl` did not
+`install` first, because `kinfctl` reads the pool's destinations from the cluster.
+Without an installed demo the second half prints an `[error]` line and `policy-check`
+exits 3, whatever the first half found. It also fails if `kinfctl` did not
 actually check an `InferencePolicy` from the file.
 
 Exit codes (the highest of the two checks):
@@ -248,11 +252,14 @@ and prints a report. A line such as `[pass] step 2: expected ...; got ...` is on
   not settle, a request's destination could not be read), so it claims nothing either way.
   A failed or inconclusive step explains itself with `the policy intended:`, not
   `per the policy:`, because that is not what happened.
-- **Findings** are capability observations, such as "cache steered the choice". They are
+- **Findings** are capability findings, such as "cache steered the choice". They are
   reported and never scored.
-- **Observations** (step 5 of cache-vs-load) are reported and never scored.
+- **Observations** (step 5 of cache-vs-load) are reported and never scored. The summary
+  prints one as `observation (not scored)`.
 - The exit code is `0` only when every required check passed, and `1` when any required
-  check failed or was inconclusive. Findings and observations never change it.
+  check failed or was inconclusive. Findings and observations never change it. A
+  scenario that stops with an `[error]` line (Listing 1 not in effect, a port taken, a
+  forward that would not start) also exits 1 and prints no summary.
 
 Because the model servers are simulators, a "busy" copy is one the scenario holds busy
 by keeping requests open on it, and a "warm" copy is one the scenario sent a long prompt
@@ -269,8 +276,13 @@ Listing 1's `avoid-busy-replicas` exclusion, step by step. All four steps are re
    provider stand-in receives nothing.
 4. The load is removed: requests are served again (two requests).
 
+The three sample reports in this section come from a run with `PROVIDER=existing` on a
+kind cluster, which is why the context in their headers is `kind-kinference-playground`;
+with `lima` or `libvirt` the context is `kinference-playground`. Each was run once, and
+pod names and request ids differ from run to run.
+
 Sample report (exit 0). Per-request detail is trimmed where marked with `…`; the lines
-shown are unchanged.
+shown are unchanged, and every verdict, evidence and summary line is kept.
 
 ```text
 == scenario busy-copies (context kind-kinference-playground, namespace kinference-playground)
@@ -292,6 +304,7 @@ Listing 1 (sensitive-local, spec sha256 12afb7204702e729ce27b1aadefc8878e0f0dac5
 …
 [busy-copies.sh] send step-3: request kpg-1795601042-f324641c-step-3, HTTP 403, x-inference-pod '', destination none, rule sensitive-workloads-stay-local
 …
+[busy-copies.sh] provider_saw kpg-1795601042-f324641c-step-3: absent: provider-standin-9555ccbb4-mtzrm's log since 2026-11-25T10:04:02Z has the marker kpg-1795601042-f324641c-step-3-marker but not kpg-1795601042-f324641c-step-3
   preconditions: copy-a above 2 before=settled, copy-b above 2 before=settled, copy-a above 2 after=settled, copy-b above 2 after=settled
   provider stand-in log for kpg-1795601042-f324641c-step-3: absent (absent: it received nothing; uncovered: its log cannot show that)
 [pass] step 3: expected refused (HTTP 403) by rule sensitive-workloads-stay-local, nothing sent to the provider stand-in; got none (HTTP 403, rule sensitive-workloads-stay-local); Kinference reported: every candidate was excluded by rule `sensitive-workloads-stay-local` (per the policy: both copies had more than 2 queued prompts, so no local copy was left and onEmpty is Reject; the research rule never considers the provider stand-in)
@@ -299,9 +312,9 @@ Listing 1 (sensitive-local, spec sha256 12afb7204702e729ce27b1aadefc8878e0f0dac5
 …
   preconditions: copy-a idle=settled, copy-b idle=settled
 [busy-copies.sh] send step-4.1: request kpg-1795601208-eaebea48-step-4.1, HTTP 200, x-inference-pod 'copy-a-8566b7d85d-9k4lf', destination copy-a
-…
+[pass] step 4.1: expected a local copy (copy-a or copy-b); got copy-a (HTTP 200); per the policy: the held requests were stopped and both copies worked through their queues, so neither had more than 2 queued prompts
 [busy-copies.sh] send step-4.2: request kpg-1795601208-8c4f1106-step-4.2, HTTP 200, x-inference-pod 'copy-a-8566b7d85d-9k4lf', destination copy-a
-…
+[pass] step 4.2: expected a local copy (copy-a or copy-b); got copy-a (HTTP 200); per the policy: the held requests were stopped and both copies worked through their queues, so neither had more than 2 queued prompts
 == summary (Kinference 0.1.0-alpha.8; timings are simulated)
 required check: busy-copies step 1: both copies idle, a research request is served locally: pass
 required check: busy-copies step 2: the copy step 1 used is busy, the request goes to the other copy: pass
@@ -326,6 +339,21 @@ overrides it.
 5. `copy-a` warm and lightly loaded (below the limit, so both stay eligible), `copy-b`
    cold and idle: which copy Kinference picks. An observation, not scored.
 
+**How to read the cache result.** The finding "cache steered the choice" is
+`demonstrated` only when step 1 went to `copy-a` and step 2 went to `copy-b`, with every
+cache reset and warm verified, both copies idle before each step, and the pool's
+membership unchanged between them. It rests on one request in each of steps 1 and 2,
+so it is a single observation of each, not a measurement. If both steps ran under those
+conditions and the requests did not follow the warm copy, the finding is
+`not-demonstrated`. If a reset, a warm, an idle wait or the pool's membership could not
+be verified, the finding is `inconclusive`: the scenario cannot say either way.
+
+Step 5 is never scored. When it lands on the same copy as the no-cache control (step 3),
+it cannot tell a cache preference from whatever decides Kinference's choice when no copy
+has an advantage, so do not read it as "cache beat load". Only a step 5 that differs
+from the control would point at the cache, and even then it is one request. The
+scored claim about load is step 4: a busy copy is excluded even when it holds the prefix.
+
 Sample report (exit 0), trimmed where marked with `…`:
 
 ```text
@@ -336,32 +364,32 @@ Listing 1 (sensitive-local, spec sha256 12afb7204702e729ce27b1aadefc8878e0f0dac5
 …
 -- step 1: caches reset, copy-a warmed directly with P, P sent through the gateway
 …
-[cache-vs-load.sh] send step-1: request kpg-1795601244-c63f0a3d-step-1, HTTP 200, x-inference-pod 'copy-a-8566b7d85d-9k4lf', destination copy-a
+[cache-vs-load.sh] send step-1: request kpg-1795602566-6be3fe7e-step-1, HTTP 200, x-inference-pod 'copy-a-8566b7d85d-9k4lf', destination copy-a
   preconditions: copy-a idle=settled, copy-b idle=settled, caches reset=verified, copy-a warm=verified
 [finding-input] step 1: expected copy-a (the warm copy); got copy-a (HTTP 200); per the policy: only copy-a held P's prefix in Kinference's cache index, and both copies were idle and eligible; the policy picks the copy with the lower predicted time to first token
 -- step 2: caches reset, copy-b warmed directly with P, P sent through the gateway
 …
-[cache-vs-load.sh] send step-2: request kpg-1795601278-63a8930d-step-2, HTTP 200, x-inference-pod 'copy-b-75ffdbd799-vv8wd', destination copy-b
+[cache-vs-load.sh] send step-2: request kpg-1795602600-76999483-step-2, HTTP 200, x-inference-pod 'copy-b-75ffdbd799-vv8wd', destination copy-b
   preconditions: copy-a idle=settled, copy-b idle=settled, caches reset=verified, copy-b warm=verified
 [finding-input] step 2: expected copy-b (the warm copy); got copy-b (HTTP 200); per the policy: only copy-b held P's prefix in Kinference's cache index, and both copies were idle and eligible; the policy picks the copy with the lower predicted time to first token
 …
 evidence: step 1 went to copy-a after the caches were reset and copy-a was warmed directly; step 2 went to copy-b after the caches were reset and copy-b was warmed directly
-…
+finding: cache steered the choice: demonstrated (pool membership unchanged: yes; resets, warms and idle waits: verified)
 -- step 3: the control: a fresh prompt with no cached prefix, both copies idle
 …
   preconditions: copy-a idle=settled, copy-b idle=settled, caches reset=verified
-[cache-vs-load.sh] send step-3: request kpg-1795601298-4c038db7-step-3, HTTP 200, x-inference-pod 'copy-a-8566b7d85d-9k4lf', destination copy-a
+[cache-vs-load.sh] send step-3: request kpg-1795602620-7a1cd65c-step-3, HTTP 200, x-inference-pod 'copy-a-8566b7d85d-9k4lf', destination copy-a
 [control] step 3: expected no particular copy (the control); got copy-a (HTTP 200); per the policy: no copy held any of the prompt's prefix, so this shows where a request goes with no cache advantage
 -- step 4: copy-a warm with P and busy, copy-b cold and idle
 …
-[cache-vs-load.sh] send step-4: request kpg-1795601361-e243ccf1-step-4, HTTP 200, x-inference-pod 'copy-b-75ffdbd799-vv8wd', destination copy-b
+[cache-vs-load.sh] send step-4: request kpg-1795602683-5e66ee49-step-4, HTTP 200, x-inference-pod 'copy-b-75ffdbd799-vv8wd', destination copy-b
 …
   preconditions: copy-a idle at start=settled, copy-b idle at start=settled, caches reset=verified, copy-a warm=verified, copy-a above 2 before=settled, copy-b idle before=settled, copy-a above 2 after=settled, copy-b at or below 2 after=settled
 [pass] step 4: expected copy-b (the cold, idle copy); got copy-b (HTTP 200); per the policy: copy-a held P's prefix but had more than 2 queued prompts, so avoid-busy-replicas dropped it; copy-b was the only copy left
 …
 -- step 5: copy-a warm with P and lightly loaded, copy-b cold and idle (an observation, not scored)
 …
-[cache-vs-load.sh] send step-5: request kpg-1795601571-440c107b-step-5, HTTP 200, x-inference-pod 'copy-a-8566b7d85d-9k4lf', destination copy-a
+[cache-vs-load.sh] send step-5: request kpg-1795602893-c380bb4f-step-5, HTTP 200, x-inference-pod 'copy-a-8566b7d85d-9k4lf', destination copy-a
 …
   preconditions: copy-a idle at start=settled, copy-b idle at start=settled, caches reset=verified, copy-a warm=verified, copy-a above 0 before=settled, copy-a at or below 2 before=settled, copy-b idle before=settled, copy-a above 0 after=settled, copy-a at or below 2 after=settled, copy-b at or below 2 after=settled
 [observation] step 5: expected no scored outcome (an observation); got copy-a (HTTP 200); per the policy: both copies were eligible: copy-a held P's prefix with a light queue, copy-b was cold and idle; the policy picks the lower predicted time to first token
@@ -371,13 +399,15 @@ end: copy-a idle after the light load: settled
 == summary (Kinference 0.1.0-alpha.8; timings are simulated)
 required check: cache-vs-load step 4: the warm copy is busy, P goes to the cold idle copy: pass
 capability finding: cache steered the choice (cache-vs-load steps 1 and 2): demonstrated
-capability finding: step 5: cache against light load (cache-vs-load step 5): observed: Kinference picked copy-a; the no-cache control (step 3) went to copy-a; reported, not scored
+observation (not scored): step 5: cache against light load (cache-vs-load step 5): observed: Kinference picked copy-a; the no-cache control (step 3) went to copy-a; reported, not scored
 result: all 1 required check(s) passed (findings are reported, never scored)
 ```
 
 ### broken-policy
 
-Runs `kinfctl check` against each file in `policies/mistakes/`, with the pool as context,
+Runs `kinfctl check` against the two files `policies/mistakes/unknown-model.yaml` and
+`policies/mistakes/missing-local-backend.yaml` (a file you add there is not picked up),
+with the pool as context,
 and prints `kinfctl`'s own diagnostics as it wrote them. The required check for each
 file is that `kinfctl` flags it (`policy-check` exit 1 with `E` or `W` lines). If
 `kinfctl` accepts it, the check fails; if `kinfctl` could not check it, or the
@@ -434,10 +464,13 @@ so after you deal with the listed objects you can run `uninstall` again.
 - **`cluster-up`: the saved API port is taken (libvirt).** The port in `.state/api-port`
   is in use by another program. Free it, or delete `.state/api-port` and run `cluster-up`
   again to pick a new port.
-- **`cluster-up`: the SSH control socket path is too long (libvirt, macOS).** A Unix
-  socket path is limited to about 104 bytes, and macOS temp directories are long. Set
-  `PROVIDER_SOCKET_DIR` to a shorter directory.
-- **`cluster-up`: timed out waiting for cloud-init.** The VM's first-boot setup did not
+- **`cluster-up`: the SSH control socket path is too long (libvirt, remote host).** A
+  Unix socket path is limited to about 104 bytes, and ssh adds a suffix to the control
+  path, so the playground refuses a path longer than 86 bytes and names it. The
+  socket is made in `/tmp` by default (not `$TMPDIR`, which is long on macOS), so the
+  error appears only when `PROVIDER_SOCKET_DIR` is set to a long directory. Set it, in
+  your environment and not in `config.local.env`, to a shorter one.
+- **`cluster-up`: timed out waiting for cloud-init (libvirt).** The VM's first-boot setup did not
   finish within 600 seconds. The error includes cloud-init's own output. Fix what it
   names, then `cluster-down` and `cluster-up` again.
 - **`install` lists conflicts.** Something it would create already exists without the
