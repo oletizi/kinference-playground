@@ -13,6 +13,32 @@ assert_output_has() {
   return 1
 }
 
+# assert_status <n>: fail unless the last run's $status is <n>.
+assert_status() {
+  [ "$status" -eq "$1" ] && return 0
+  printf 'expected status %s, got %s; output was:\n%s\n' "$1" "$status" "$output" >&2
+  return 1
+}
+
+# assert_eq <expected> <actual>: fail unless the two strings are equal.
+assert_eq() {
+  [ "$1" = "$2" ] && return 0
+  printf 'expected: %s\nactual:   %s\n' "$1" "$2" >&2
+  return 1
+}
+
+# assert_file <path> / refute_file <path>: fail unless the path does / does not exist.
+assert_file() {
+  [ -e "$1" ] && return 0
+  printf 'expected %s to exist\n' "$1" >&2
+  return 1
+}
+refute_file() {
+  [ ! -e "$1" ] && return 0
+  printf 'expected %s not to exist\n' "$1" >&2
+  return 1
+}
+
 # Fixture answers for the stubs in test/stubs (see fixture-stub.bash).
 # reply <tool> <argv-without-context> <body>: the stub prints <body> for that call.
 reply() {
@@ -33,6 +59,13 @@ reply_rc() {
   local key="$2"
   mkdir -p "$STUB_FIXTURES/$1"
   printf '%s\n' "$3" > "$STUB_FIXTURES/$1/${key//\//%}.rc"
+}
+
+# reply_nth_rc <n> <tool> <argv-without-context> <status>: the n-th such call exits with <status>.
+reply_nth_rc() {
+  local key="$3"
+  mkdir -p "$STUB_FIXTURES/$2"
+  printf '%s\n' "$4" > "$STUB_FIXTURES/$2/${key//\//%}.$1.rc"
 }
 
 # refute_log <regex>: fail if any line of STUB_CALL_LOG matches. A plain

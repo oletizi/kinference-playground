@@ -154,3 +154,17 @@ lima_cfg() {
     assert_output_has "VM_DISK"
   done
 }
+
+@test "VM_NAME must be a hostname label" {
+  local bad
+  for bad in My_VM 'a,b' 'a/b' -vm vm- 'with space' "$(printf 'a%.0s' $(seq 1 64))"; do
+    lima_cfg "VM_NAME='$bad'"
+    run_cfg
+    [ "$status" -eq 1 ] || return 1
+    assert_output_has "VM_NAME" || return 1
+    assert_output_has "hostname label" || return 1
+  done
+  lima_cfg VM_NAME=kinference-playground-2
+  run_cfg
+  [ "$status" -eq 0 ] || return 1
+}

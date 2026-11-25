@@ -9,10 +9,10 @@
 #   - ssh to the VM jumps through LIBVIRT_HOST (ssh -J);
 #   - the Kubernetes API is reached through an SSH local port-forward,
 #     127.0.0.1:<port> here -> <vm-ip>:6443 via LIBVIRT_HOST, held open by a
-#     background ssh with a control socket at .state/api-tunnel.sock. The port
-#     (the first free one from 16443 on) is kept in .state/api-port.
-#     cluster-up starts the forward again if it is gone (after a reboot, say);
-#     cluster-down stops it.
+#     background ssh (lib/provider-libvirt-tunnel.sh). The port (the first
+#     free one from 16443 on) is kept in .state/api-port. cluster-up starts
+#     the forward again if it is gone (after a reboot, say); cluster-down
+#     stops it.
 # Locally, the kubeconfig points straight at https://<vm-ip>:6443.
 #
 # The domain's title is the marker kinference-playground (virt-install
@@ -23,6 +23,9 @@ LIBVIRT_URI=qemu:///system
 LIBVIRT_NET=default
 # The login user cloud-init creates in the VM.
 LIBVIRT_VM_USER=kpg
+# Waits (VM address, ssh to the VM): tries and seconds between them.
+LIBVIRT_RETRIES="${LIBVIRT_RETRIES:-60}"
+LIBVIRT_RETRY_DELAY="${LIBVIRT_RETRY_DELAY:-5}"
 
 # _lv_q <word>...: print the words shell-quoted, for a remote command line.
 _lv_q() { printf '%q ' "$@"; }
@@ -80,46 +83,17 @@ _libvirt_install_args() {
 # _lv_vm_ip: wait for the VM's IPv4 address from the network's DHCP lease.
 _lv_vm_ip() {
   local i out ip
-  for ((i = 0; i < 60; i++)); do
+  for ((i = 0; i < LIBVIRT_RETRIES; i++)); do
     out="$(_virsh domifaddr "$VM_NAME" --source lease)" || die "virsh domifaddr $VM_NAME failed on $(_lv_where)"
     ip="$(awk '$3 == "ipv4" {split($4, a, "/"); print a[1]; exit}' <<<"$out")"
     if [ -n "$ip" ]; then printf '%s\n' "$ip"; return 0; fi
-    sleep 5
+    sleep "$LIBVIRT_RETRY_DELAY"
   done
-  die "$VM_NAME got no IPv4 address on libvirt network $LIBVIRT_NET; check: virsh -c $LIBVIRT_URI console $VM_NAME (on $(_lv_where))"
+  die "timed out waiting for $VM_NAME to get an IPv4 address on libvirt network $LIBVIRT_NET; check: virsh -c $LIBVIRT_URI console $VM_NAME (on $(_lv_where))"
 }
 
-# _libvirt_tunnel_args <port> <vm-ip>: set LIBVIRT_TUNNEL_ARGS to the ssh
-# arguments of the API server port-forward through LIBVIRT_HOST.
-_libvirt_tunnel_args() {
-  LIBVIRT_TUNNEL_ARGS=(-f -N -M -S "$(_provider_state_dir)/api-tunnel.sock"
-    -o BatchMode=yes -o ExitOnForwardFailure=yes
-    -L "127.0.0.1:$1:$2:6443" -- "$LIBVIRT_HOST")
-}
-
-_lv_tunnel_stop() {
-  local sock
-  sock="$(_provider_state_dir)/api-tunnel.sock"
-  [ -S "$sock" ] || return 0
-  ssh -S "$sock" -O exit -- "$LIBVIRT_HOST" 2>/dev/null || rm -f "$sock"
-}
-
-# _lv_tunnel_start <vm-ip>: (re)start the port-forward and set
-# LIBVIRT_API_PORT to its local port. (Not run in $(...): the background ssh
-# would hold the substitution's pipe open.)
-_lv_tunnel_start() {
-  local state port
-  state="$(_provider_state_dir)"
-  mkdir -p "$state"
-  _lv_tunnel_stop
-  if [ -f "$state/api-port" ]; then port="$(cat "$state/api-port")"; else port="$(_provider_free_port)" || exit 1; fi
-  _libvirt_tunnel_args "$port" "$1"
-  ssh "${LIBVIRT_TUNNEL_ARGS[@]}" </dev/null >/dev/null 2>"$state/api-tunnel.log" ||
-    die "cannot start the API port-forward 127.0.0.1:$port -> $1:6443 through $LIBVIRT_HOST: $(cat "$state/api-tunnel.log")"
-  printf '%s\n' "$port" > "$state/api-port"
-  LIBVIRT_API_PORT="$port"
-}
-
+# shellcheck source=lib/provider-libvirt-tunnel.sh
+source "$_PROVIDER_LIB/provider-libvirt-tunnel.sh"
 # shellcheck source=lib/provider-libvirt-vm.sh
 source "$_PROVIDER_LIB/provider-libvirt-vm.sh"
 
@@ -162,7 +136,12 @@ libvirt_down() {
   if [ -n "$LIBVIRT_HOST" ]; then need ssh; else need virsh; fi
   info="$(_lv_domain)" || exit 1
   if [ -z "$info" ]; then
-    log "no libvirt VM named $VM_NAME on $(_lv_where); nothing to delete"
+    log "no libvirt VM named $VM_NAME on $(_lv_where)"
+    # Volumes this checkout recorded but never attached (virt-install failed).
+    if _lv_vols_recorded_any; then
+      pool="$(_lv_pool)" || exit 1
+      _lv_delete_volumes "$pool" recorded-only
+    fi
   else
     IFS=$'\t' read -r state marker <<<"$info"
     _provider_require_marker "libvirt domain" "$marker"
@@ -177,5 +156,5 @@ libvirt_down() {
   fi
   if [ -n "$LIBVIRT_HOST" ]; then _lv_tunnel_stop; fi
   _provider_remove_kubeconfig
-  rm -f "$(_provider_state_dir)/api-port"
+  rm -f "$(_provider_state_dir)/api-port" "$(_provider_state_dir)/libvirt-volumes"
 }

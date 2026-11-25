@@ -60,5 +60,11 @@ kc -n kube-system rollout status deployment/coredns --timeout=300s >/dev/null ||
   fail "CoreDNS (kube-dns) did not become available"
 wait_for "the kube-dns service" 60 k3s kubectl -n kube-system get service kube-dns
 
+# --disable accepts unknown names silently, so check that the Gateway API CRDs
+# really are absent (a k3s rename of gateway-api-crd would bring them back).
+crds="$(kc get crd -o name)" || fail "cannot list CRDs"
+gw="$(grep '\.gateway\.networking\.k8s\.io$' <<<"$crds" || true)"
+[ -z "$gw" ] || fail "k3s installed Gateway API CRDs although it runs with --disable=gateway-api-crd: $(tr '\n' ' ' <<<"$gw")"
+
 say "node Ready, kube-dns available"
 kc get nodes -o wide >&2

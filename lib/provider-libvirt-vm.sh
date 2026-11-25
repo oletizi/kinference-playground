@@ -6,6 +6,10 @@
 # (uname -m there), downloaded once and checked against its pinned sha256.
 # It is cached in .state/images here, or in ~/.cache/kinference-playground/images
 # on LIBVIRT_HOST.
+# Volumes: <VM_NAME>.qcow2 and <VM_NAME>-seed.iso in the storage pool. Before
+# creating them, the playground records them in .state/libvirt-volumes; it
+# replaces or deletes a volume of those names only if it is recorded there (or
+# belongs to the playground's marked domain), and otherwise stops.
 # Login: a key pair made for the playground in .state/ssh/ (cloud-init puts the
 # public key on the user kpg in the VM).
 
@@ -22,15 +26,54 @@ _lv_pool() {
   printf '%s\n' "$p"
 }
 
-# _lv_delete_volumes <pool>: delete the VM's disk and seed volumes if present.
-_lv_delete_volumes() {
-  local pool="$1" vols v
-  vols="$(_virsh vol-list --pool "$pool" --name)" || die "virsh vol-list --pool $pool failed on $(_lv_where)"
-  for v in "$VM_NAME.qcow2" "$VM_NAME-seed.iso"; do
-    if grep -Fxq -- "$v" <<<"$vols"; then
-      _virsh vol-delete --pool "$pool" "$v" >/dev/null || die "virsh vol-delete $v failed on $(_lv_where)"
-    fi
+_lv_vol_names() { printf '%s\n' "$VM_NAME.qcow2" "$VM_NAME-seed.iso"; }
+
+# _lv_vol_entry <pool> <volume>: the record line for a volume.
+_lv_vol_entry() { printf '%s\t%s\t%s\n' "${LIBVIRT_HOST:-local}" "$1" "$2"; }
+
+_lv_vol_record_file() { printf '%s/libvirt-volumes\n' "$(_provider_state_dir)"; }
+
+# _lv_vol_recorded <pool> <volume>: true if this checkout created the volume.
+_lv_vol_recorded() {
+  local f
+  f="$(_lv_vol_record_file)"
+  [ -f "$f" ] && grep -Fxq -- "$(_lv_vol_entry "$1" "$2")" "$f"
+}
+
+_lv_vols_recorded_any() { [ -s "$(_lv_vol_record_file)" ]; }
+
+# _lv_vol_record <pool>: record both volume names before creating them.
+_lv_vol_record() {
+  local v f
+  f="$(_lv_vol_record_file)"
+  mkdir -p "$(dirname "$f")"
+  for v in $(_lv_vol_names); do
+    _lv_vol_recorded "$1" "$v" || _lv_vol_entry "$1" "$v" >> "$f" || die "cannot write $f"
   done
+}
+
+# _lv_delete_volumes <pool> [recorded-only]: delete the VM's disk and seed
+# volumes that exist (with recorded-only, only those this checkout recorded).
+_lv_delete_volumes() {
+  local pool="$1" only="${2:-}" vols v
+  vols="$(_virsh vol-list --pool "$pool" --name)" || die "virsh vol-list --pool $pool failed on $(_lv_where)"
+  for v in $(_lv_vol_names); do
+    grep -Fxq -- "$v" <<<"$vols" || continue
+    if [ "$only" = recorded-only ] && ! _lv_vol_recorded "$pool" "$v"; then continue; fi
+    _virsh vol-delete --pool "$pool" "$v" >/dev/null || die "virsh vol-delete $v failed on $(_lv_where)"
+  done
+}
+
+# _lv_check_volumes <pool>: die naming every existing volume of the VM's
+# names that this checkout did not create.
+_lv_check_volumes() {
+  local pool="$1" vols v foreign=()
+  vols="$(_virsh vol-list --pool "$pool" --name)" || die "virsh vol-list --pool $pool failed on $(_lv_where)"
+  for v in $(_lv_vol_names); do
+    if grep -Fxq -- "$v" <<<"$vols" && ! _lv_vol_recorded "$pool" "$v"; then foreign+=("$v"); fi
+  done
+  [ "${#foreign[@]}" -eq 0 ] && return 0
+  die "storage pool $pool on $(_lv_where) already has volume(s) ${foreign[*]}, which the playground did not create, and no domain named $VM_NAME exists. The playground will not delete them. Set another VM_NAME in config.local.env, or check they are unused and remove them yourself: virsh -c $LIBVIRT_URI vol-delete --pool $pool <volume>"
 }
 
 # _lv_sha256 <file>: print the sha256 of a file where libvirt runs.
@@ -99,8 +142,10 @@ _lv_volumes() (
   trap 'exit 130' INT TERM
   _lv_host tee "$tmp/user-data" >/dev/null < "$local_ud" || die "cannot copy the cloud-init user-data to $(_lv_where)"
   _lv_host cloud-localds "$tmp/seed.iso" "$tmp/user-data" || die "cloud-localds failed on $(_lv_where)"
-  size="$(_lv_host stat -c %s "$tmp/seed.iso")" || die "cannot read the seed ISO size on $(_lv_where)"
-  _lv_delete_volumes "$pool"
+  size="$(_lv_host sh -c 'wc -c < "$1"' sh "$tmp/seed.iso")" || die "cannot read the seed ISO size on $(_lv_where)"
+  size="${size//[!0-9]/}"
+  _lv_delete_volumes "$pool" recorded-only
+  _lv_vol_record "$pool"
   _virsh vol-create-as "$pool" "$VM_NAME.qcow2" "${disk}G" --format qcow2 >/dev/null || die "cannot create volume $VM_NAME.qcow2"
   _virsh vol-upload --pool "$pool" "$VM_NAME.qcow2" "$LIBVIRT_BASE_IMAGE" || die "cannot upload the guest image to $VM_NAME.qcow2"
   _virsh vol-resize --pool "$pool" "$VM_NAME.qcow2" "${disk}G" >/dev/null || die "cannot resize $VM_NAME.qcow2 to ${disk}GiB"
@@ -115,6 +160,7 @@ _lv_create() {
   arch="$(_provider_image_arch "$arch")" || exit 1
   _virsh net-info "$LIBVIRT_NET" >/dev/null || die "libvirt network '$LIBVIRT_NET' not found on $(_lv_where)"
   pool="$(_lv_pool)" || exit 1
+  _lv_check_volumes "$pool"
   disk="$(_provider_gib "$VM_DISK")" || exit 1
   _lv_image "$arch"
   _lv_volumes "$pool" "$disk" || exit 1
@@ -124,7 +170,9 @@ _lv_create() {
 }
 
 # _lv_guest <ip> <command>...: run a command in the VM over ssh (through
-# LIBVIRT_HOST when set). stdin passes through.
+# LIBVIRT_HOST when set). stdin passes through. Host keys are not checked or
+# kept: the VM is disposable, new on every create, and on a private libvirt
+# network.
 _lv_guest() {
   local ip="$1" jump=()
   shift
@@ -133,13 +181,22 @@ _lv_guest() {
     -o LogLevel=ERROR -o ConnectTimeout=5 ${jump[@]+"${jump[@]}"} -- "$LIBVIRT_VM_USER@$ip" "$(_lv_q "$@")"
 }
 
-# _lv_wait_guest <ip>: wait until ssh works and cloud-init has finished.
+# _lv_wait_guest <ip>: wait until cloud-init has finished in the VM. Retries
+# only while ssh cannot connect (exit 255); cloud-init's own wait is capped
+# at 600 seconds in the guest. Exit 2 is cloud-init's "done, with warnings".
 _lv_wait_guest() {
-  local i
+  local i rc out=""
   log "waiting for $VM_NAME ($1) to finish cloud-init"
-  for ((i = 0; i < 60; i++)); do
-    if _lv_guest "$1" cloud-init status --wait </dev/null >/dev/null 2>&1; then return 0; fi
-    sleep 5
+  for ((i = 0; i < LIBVIRT_RETRIES; i++)); do
+    rc=0
+    out="$(_lv_guest "$1" timeout 600 cloud-init status --wait --long </dev/null 2>&1)" || rc=$?
+    case "$rc" in
+      0) return 0 ;;
+      2) log "cloud-init in $VM_NAME finished with warnings:"; printf '%s\n' "$out" >&2; return 0 ;;
+      255) sleep "$LIBVIRT_RETRY_DELAY" ;;
+      124) die "timed out after 600 seconds waiting for cloud-init in $VM_NAME ($1): $out" ;;
+      *) die "cloud-init in $VM_NAME ($1) failed (exit $rc): $out" ;;
+    esac
   done
-  die "$VM_NAME at $1 did not finish cloud-init; check: virsh -c $LIBVIRT_URI console $VM_NAME (on $(_lv_where))"
+  die "timed out waiting for ssh to $VM_NAME ($1) after $LIBVIRT_RETRIES tries: $out"
 }

@@ -31,9 +31,15 @@ just demo routing-policy cluster-down  # delete the playground VM
   `~/.cache/kinference-playground/images` there. The VM's address is on that host's
   libvirt network, which your machine cannot reach, so `cluster-up` opens an SSH
   port-forward, `127.0.0.1:<port>` here to the VM's port 6443 through
-  `LIBVIRT_HOST`. It runs in the background (control socket
-  `.state/api-tunnel.sock`, port in `.state/api-port`). Run `cluster-up` again to
-  restore it, after a reboot for example; `cluster-down` closes it.
+  `LIBVIRT_HOST`. It runs in the background with its port in `.state/api-port`
+  and its SSH control socket at `/tmp/kpg-<id>.sock` (the path is in
+  `.state/api-tunnel.path`; set `PROVIDER_SOCKET_DIR` to use another short
+  directory). Run `cluster-up` again to restore it, after a reboot for example;
+  `cluster-down` closes it. The VM's disk and cloud-init volumes are named
+  `<VM_NAME>.qcow2` and `<VM_NAME>-seed.iso` in the host's storage pool; if
+  volumes of those names exist that this checkout did not create, `cluster-up`
+  stops and leaves them alone. The host's libvirt needs to know the OS variant
+  `ubuntu24.04` (check with `osinfo-query os short-id=ubuntu24.04`).
 - **existing**: a cluster you already have, dedicated to this demo and disposable.
   The playground uses the context `KUBE_CONTEXT` from your kubeconfig and never
   creates or deletes the cluster; `cluster-down` deletes nothing.
