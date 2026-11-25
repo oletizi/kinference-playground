@@ -76,7 +76,7 @@ check_passes() {
   reply kinfctl "check -n kpg fragment.yaml" ""
   reply kinfctl "check -n kpg -o json fragment.yaml" '{"ok": true, "policies": []}'
   pol "policy_check fragment.yaml"
-  assert_status 1
+  assert_status 3
   assert_output_has "no InferencePolicy was checked"
 }
 
@@ -84,7 +84,7 @@ check_passes() {
   check_passes
   reply kinfctl "$ALONE_JSON" "$(checked_json kpg/some-other-policy)"
   pol "policy_check $LISTING"
-  assert_status 1
+  assert_status 3
   assert_output_has "no InferencePolicy was checked"
   assert_output_has "kpg/sensitive-local"
 }
@@ -92,8 +92,38 @@ check_passes() {
 @test "policy_check names a missing kinfctl" {
   rm "$DEMO/.state/bin/kinfctl"
   pol "policy_check $LISTING"
-  assert_status 1
+  assert_status 3
   assert_output_has "kinfctl not found at $DEMO/.state/bin/kinfctl"
+}
+
+@test "policy_check: a missing policy file is its own error, exit 3" {
+  pol "policy_check policies/no-such-file.yaml"
+  assert_status 3
+  assert_output_has "[error] policy file not found: policies/no-such-file.yaml"
+  refute_log '^kinfctl'
+}
+
+@test "policy_check: a failed pool fetch is its own error, exit 3, before kinfctl runs" {
+  check_passes
+  reply_rc kubectl "$OBJS_GET" 1
+  pol "policy_check $LISTING ctx-a"
+  assert_status 3
+  assert_output_has "cannot read the pool and its destinations from the cluster (context ctx-a)"
+  refute_log '^kinfctl'
+}
+
+@test "policy_check: a kinfctl exit other than 0, 1 or 2 is its own error, exit 3" {
+  check_passes
+  reply_rc kinfctl "$ALONE" 101
+  pol "policy_check $LISTING"
+  assert_status 3
+  assert_output_has "kinfctl exited 101"
+}
+
+@test "policy_check: its own error exits the shell, so a caller goes on only from a subshell" {
+  pol "( policy_check policies/no-such-file.yaml ) || echo caller-saw=\$?"
+  assert_status 0
+  assert_output_has "caller-saw=3"
 }
 
 @test "a file with two InferencePolicies ends with that reason, not 'no InferencePolicy was checked'" {
@@ -101,7 +131,7 @@ check_passes() {
   reply kubectl "$PARSE_KEY" '{"kind":"InferencePolicy","metadata":{"name":"a"}}
 {"kind":"InferencePolicy","metadata":{"name":"b"}}'
   pol "policy_check $LISTING"
-  assert_status 1
+  assert_status 3
   assert_output_has "[error] $LISTING holds 2 InferencePolicy objects; the playground checks and applies one policy per file"
   assert_output_lacks "no InferencePolicy was checked"
 }

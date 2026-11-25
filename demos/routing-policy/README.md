@@ -77,8 +77,15 @@ and `policy-check` shows what `kinfctl` reports about it. `policy-check` prints
 `kinfctl`'s own output and fails if `kinfctl` did not actually check an
 `InferencePolicy` from the file. Its second half reads the pool from the cluster, so it
 needs `install` first; without an installed demo only the check of the policy alone runs.
-`kinfctl` exits 1 when it has findings about the policy and 2 when it could not check
-the input at all (for example a file with no `InferencePolicy`).
+`policy-check` exits with one of four codes, the highest of its two checks:
+
+- `0`: `kinfctl` found nothing to fix.
+- `1`: `kinfctl` reported findings (`E` or `W` lines): the policy is rejected.
+- `2`: `kinfctl` could not check the input at all, for example a file with no
+  `InferencePolicy`. This is not a verdict on a policy.
+- `3`: the playground's own error, on an `[error]` line: a missing file or `kinfctl`,
+  a pool it could not read (run `install` first), a file `kubectl` cannot read, or
+  `kinfctl` passing without having checked the file's `InferencePolicy`.
 
 `policy-apply` sets the pool's `spec.policyRef`; running `install` again leaves it set.
 `status` shows the policy the pool's `policyRef` names (or `none`): that reference is

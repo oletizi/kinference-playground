@@ -8,19 +8,22 @@
 #                              reference grants are read from that cluster
 #                              and the policy is checked as if attached to
 #                              the pool, so model and backend names are
-#                              checked too. Returns kinfctl's exit status, so
-#                              a caller can tell them apart:
+#                              checked too. Status codes:
 #                                0  kinfctl found nothing to fix
 #                                1  kinfctl reported findings (E or W): the
-#                                   policy is rejected
+#                                   policy is rejected (returned)
 #                                2  kinfctl could not check the input (a usage
 #                                   error, or no InferencePolicy among the
-#                                   inputs): NOT a rejection of a policy
-#                              It dies (exit 1, with an [error] line) instead
-#                              of returning when it cannot run the check at
-#                              all, or when kinfctl exits 0 without having
-#                              checked the file's InferencePolicy ("no
-#                              InferencePolicy was checked").
+#                                   inputs): NOT a rejection (returned)
+#                                3  policy_check's own error, with an [error]
+#                                   line: no NAMESPACE, a missing file or
+#                                   kinfctl, a failed pool fetch, a file
+#                                   kubectl cannot read, or kinfctl exiting 0
+#                                   without having checked the file's
+#                                   InferencePolicy ("no InferencePolicy was
+#                                   checked"). Code 3 EXITS the shell, like
+#                                   die; run policy_check in a subshell to go
+#                                   on after it.
 #   policy_apply <ctx> <file>  check the file against the pool, apply it in
 #                              NAMESPACE, record it, attach it to the pool
 #                              (spec.policyRef) and wait until it is in effect
@@ -90,38 +93,49 @@ _policy_id() {
   printf '%s/%s\n' "${ns:-$NAMESPACE}" "$(jq -r '.name' <<<"$pols")"
 }
 
+# _policy_fail <msg>: policy_check's own error: print it and exit 3, so a
+# caller never takes it for kinfctl's findings (1) or unusable input (2).
+_policy_fail() {
+  printf '[error] %s\n' "$*" >&2
+  exit 3
+}
+
 _policy_kinfctl() {
   local k
   k="$(_policy_demo_dir)/.state/bin/kinfctl"
-  [ -x "$k" ] || die "kinfctl not found at $k; run: just demo routing-policy prereqs"
+  [ -x "$k" ] || _policy_fail "kinfctl not found at $k; run: just demo routing-policy prereqs"
   printf '%s\n' "$k"
 }
 
 policy_check() {
   local file="${1:-}" ctx="${2:-}" k objs id json rc=0 args
-  [ -n "$file" ] || die "usage: policy_check <file> [kube-context]"
-  _policy_need_ns policy_check
-  [ -f "$file" ] || die "policy file not found: $file"
-  k="$(_policy_kinfctl)" || exit 1
+  [ -n "$file" ] || _policy_fail "usage: policy_check <file> [kube-context]"
+  [ -n "${NAMESPACE:-}" ] || _policy_fail "policy_check: NAMESPACE is not set; call config_load first"
+  [ -f "$file" ] || _policy_fail "policy file not found: $file"
+  k="$(_policy_kinfctl)" || exit 3
   args=(check -n "$NAMESPACE")
   if [ -n "$ctx" ]; then
     objs="$(_policy_demo_dir)/.state/pool-objects.yaml"
     kubectl --context "$ctx" get "$POLICY_POOL_OBJECTS" -A -o yaml >"$objs" ||
-      die "cannot read the pool and its destinations from the cluster (context $ctx); is the demo installed?"
+      _policy_fail "cannot read the pool and its destinations from the cluster (context $ctx); is the demo installed (just demo routing-policy install)?"
     args+=(--pool "$NAMESPACE/$POLICY_POOL" "$objs")
   fi
   "$k" "${args[@]}" "$file" || rc=$?
-  [ "$rc" -eq 0 ] || return "$rc"
+  case "$rc" in
+    0) ;;
+    1|2) return "$rc" ;;
+    *) _policy_fail "kinfctl exited $rc on $file, which is neither findings (1) nor unusable input (2)" ;;
+  esac
   # kinfctl exited 0. Make sure it checked this file's InferencePolicy: an
   # input with nothing to check must not read as a passing check.
   # On failure the captured text is the reason (kubectl's and _policy_id's).
   # On success the id is the last line (after any kubectl warnings).
-  if ! id="$(_policy_id "$file" 2>&1)"; then die "$id"; fi
+  if ! id="$(_policy_id "$file" 2>&1)"; then _policy_fail "$id"; fi
   id="${id##*$'\n'}"
   json="$("$k" "${args[@]}" -o json "$file")" ||
-    die "kinfctl check -o json failed on $file after the text check passed"
+    _policy_fail "kinfctl check -o json failed on $file after the text check passed"
   jq -e --arg p "$id" 'any(.policies[]?; .policy == $p)' >/dev/null 2>&1 <<<"$json" ||
-    die "no InferencePolicy was checked: kinfctl did not report checking $id from $file"
+    _policy_fail "no InferencePolicy was checked: kinfctl did not report checking $id from $file"
   return 0
 }
 
