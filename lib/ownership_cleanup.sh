@@ -46,7 +46,7 @@
 # refusal line per object in <ns> the playground may not delete. <entries> is
 # the ownership record, one entry per line; <uids> its "<entry> <uid>" lines.
 _own_ns_refusals() {
-  local ctx="$1" ns="$2" rels="$3" entries="$4" uids need types res json items="" found r recorded
+  local ctx="$1" ns="$2" rels="$3" entries="$4" uids need types res json items="" one found r recorded
   recorded="$(printf '%s\n' "$entries" | jq -R . | jq -sc 'map(select(. != ""))')" ||
     die "cannot read the ownership record entries"
   uids="$(_own_uids_json "$5")" || die "cannot read the ownership record uids"
@@ -61,7 +61,11 @@ _own_ns_refusals() {
       die "cannot list $res in namespace $ns (context $ctx); refusing to delete what cannot be checked"
     jq -e '.items | type == "array"' >/dev/null 2>&1 <<<"$json" ||
       die "kubectl get $res -n $ns -o json did not return a list (context $ctx)"
-    items+="$(jq -c --arg r "$res" '.items[] | . + {_res: $r}' <<<"$json")"$'\n'
+    # Captured and checked: set -e is off in here (the caller runs this in a
+    # condition), and a failure must not drop this type from the check.
+    one="$(jq -c --arg r "$res" '.items[] | . + {_res: $r}' <<<"$json")" ||
+      die "cannot read $res in namespace $ns (context $ctx); refusing to delete what cannot be checked"
+    items+="$one"$'\n'
   done <<<"$types"
   found="$(jq -rs --arg ns "$ns" --arg managed "$OWN_MANAGED_BY" --argjson rels "$rels" \
     --argjson recorded "$recorded" --argjson uids "$uids" --argjson need "$need" -f "$_OWN_LIB/ownership_namespace.jq" <<<"$items")" ||

@@ -218,6 +218,19 @@ load ownership_cleanup_helpers
   refute_log 'delete|uninstall'
 }
 
+# A list jq cannot read item by item must stop the cleanup, not drop that
+# type's objects from the check: here the readers-app Deployment comes after
+# an item jq fails on, so without the guard it would not be checked at all.
+@test "cleanup fails closed when a namespace's objects of one type cannot be read" {
+  record namespace/kpg
+  empty_namespace kpg
+  objects kpg deployments.apps '[1,{"metadata":{"name":"readers-app","uid":"u1"}}]'
+  own 'own_cleanup ctx-a'
+  assert_status 1 || return 1
+  assert_output_has "cannot read deployments.apps in namespace kpg" || return 1
+  refute_log 'delete|uninstall'
+}
+
 @test "cleanup skips recorded items that are already gone" {
   record crd/$IPOL helmrelease/kpg/kinference
   reply helm "list -n kpg -a -o json" '[]'
