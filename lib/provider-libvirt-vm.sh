@@ -65,7 +65,10 @@ _lv_vol_record() {
 # _lv_vol_list <pool>: print the names of the pool's volumes, one per line.
 # virsh vol-list has no --name option (virsh 12 rejects it), so this reads its
 # table: the first column of every row after the dashed rule. The VM's volume
-# names hold no spaces (VM_NAME is a hostname label).
+# names hold no spaces (VM_NAME is a hostname label). Another volume whose name
+# has spaces is cut to its first word; if that word is one of the VM's names,
+# cluster-up refuses it as foreign and cluster-down fails on vol-delete: both
+# stop rather than touch the wrong volume.
 _lv_vol_list() {
   local out
   out="$(_virsh vol-list --pool "$1")" || die "virsh vol-list --pool $1 failed on $(_lv_where)"

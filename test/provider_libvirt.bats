@@ -120,6 +120,16 @@ vol-create-as default $VM-seed.iso 0 --format raw" "$(vol_calls | head -n 4)"
   refute_log 'vol-delete'
 }
 
+@test "libvirt create: a volume list without the table rule stops up, nothing created" {
+  cfg libvirt
+  libvirt_new_vm
+  reply virsh "vol-list --pool default" " $VM.qcow2   /var/lib/libvirt/images/$VM.qcow2"
+  prov provider_up
+  assert_status 1 || return 1
+  assert_output_has "no table rule" || return 1
+  refute_log 'vol-delete|vol-create-as|virt-install'
+}
+
 @test "libvirt down with no domain deletes only the volumes this checkout recorded" {
   cfg libvirt
   virsh_vols default "$VM.qcow2" "$VM-seed.iso"
