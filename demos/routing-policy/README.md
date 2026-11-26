@@ -64,9 +64,10 @@ and linux-arm64, so Intel Macs are not supported.
 **Host resources (lima and libvirt).** The example config sizes the VM at 2 CPUs
 (`VM_CPUS=2`), 4 GiB of memory (`VM_MEMORY=4GiB`) and a 20 GiB disk (`VM_DISK=20GiB`).
 The machine that runs the VM needs that much free memory and disk in addition to what
-it already uses. In one measured run of every scenario, the guest used at most 1159 MiB
-of memory and 2.7 GiB of disk. Lower or raise the `VM_*` values in `config.local.env` to
-suit your machine.
+it already uses. In two measured runs of every scenario (one with libvirt; one with
+Lima at these sizes, from `cluster-up` on), the guest used at most 1159 MiB of memory
+and 2.8 GiB of disk. Lower or raise the `VM_*` values in `config.local.env` to suit
+your machine.
 
 **libvirt.** The machine that runs libvirt (this one, or the remote host) needs an
 `osinfo-db` new enough for `--os-variant ubuntu24.04`. Check it there with
