@@ -24,9 +24,11 @@
 #                                   checked"). Code 3 EXITS the shell, like
 #                                   die; run policy_check in a subshell to go
 #                                   on after it.
-#   policy_apply <ctx> <file>  check the file against the pool, apply it in
-#                              NAMESPACE, record it, attach it to the pool
-#                              (spec.policyRef) and wait until it is in effect
+#   policy_apply <ctx> <file>  refuse unless install recorded NAMESPACE and
+#                              the pool; then check the file against the pool,
+#                              apply it in NAMESPACE, record it, attach it to
+#                              the pool (spec.policyRef) and wait until it is
+#                              in effect
 #   policy_in_effect <ctx> [name]  see lib/policy_effect.sh
 #
 # Paths: the demo directory is INSTALL_DEMO_DIR, else the current directory.
@@ -169,10 +171,24 @@ _policy_owned_uid() {
   printf '%s\n' "$live"
 }
 
+# _policy_need_owned_pool <ctx>: die, changing nothing, unless the ownership
+# record holds NAMESPACE and the pool, that is, install created both. A pool
+# of the same name that someone else made is never patched.
+_policy_need_owned_pool() {
+  local ctx="$1" e missing=()
+  _own_load "$ctx"
+  for e in "namespace/$NAMESPACE" "$POLICY_POOL_RES/$NAMESPACE/$POLICY_POOL"; do
+    _own_recorded "$e" "$_OWN_REC" || missing+=("$e")
+  done
+  [ "${#missing[@]}" -eq 0 ] && return 0
+  die "policy-apply attaches only to the pool install created, and these are not in the playground's ownership record: ${missing[*]} (context $ctx). policy-apply changed nothing. Run install first: just demo routing-policy install"
+}
+
 policy_apply() {
   local ctx="${1:-}" file="${2:-}" id name objs n out rc=0 state deadline wait poll now entry live uid verb
   [ -n "$ctx" ] && [ -n "$file" ] || die "usage: policy_apply <kube-context> <file>"
   _policy_need_ns policy_apply
+  _policy_need_owned_pool "$ctx"
   policy_check "$file" "$ctx" || die "kinfctl check reported problems in $file (above); not applying it"
   objs="$(_policy_objects "$file")" || die "kubectl cannot read $file"
   n="$(grep -c . <<<"$objs" || true)"

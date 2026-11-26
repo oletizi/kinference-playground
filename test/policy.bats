@@ -190,6 +190,7 @@ setup() {
 
 @test "policy_apply checks, creates, records, attaches with its own field manager, and waits" {
   check_passes
+  record namespace/kpg "$POOL_ENTRY"
   creates_as pol1
   reply_nth 1 kubectl "get $POLICY_RES sensitive-local $POLICY_GET_SUFFIX" \
     '{"metadata":{"generation":1},"spec":{},"status":{}}'
@@ -218,6 +219,7 @@ setup() {
 
 @test "policy_apply applies nothing when the check fails" {
   check_passes
+  record namespace/kpg "$POOL_ENTRY"
   reply_rc kinfctl "$(with_pool "$LISTING")" 1
   pol "policy_apply ctx-a $LISTING"
   assert_status 1
@@ -227,6 +229,7 @@ setup() {
 
 @test "policy_apply dies naming the policy when it is not in effect in time" {
   check_passes
+  record namespace/kpg "$POOL_ENTRY"
   creates_as pol1
   policy_obj sensitive-local 2 1 True
   pool_ref sensitive-local
@@ -238,6 +241,7 @@ setup() {
 
 @test "policy_apply refuses a file holding more than the InferencePolicy" {
   check_passes
+  record namespace/kpg "$POOL_ENTRY"
   reply kubectl "$PARSE_KEY" '{"kind":"InferencePolicy","metadata":{"name":"sensitive-local"}}
 {"kind":"ConfigMap","metadata":{"name":"x"}}'
   pol "policy_apply ctx-a $LISTING"

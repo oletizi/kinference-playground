@@ -74,6 +74,8 @@ ALONE="check -n kpg $LISTING"
 ALONE_JSON="check -n kpg -o json $LISTING"
 OBJS_GET="get $POOL_RES,$IWS_RES,inferenceproviders.kinference.buoyant.io,referencegrants.gateway.networking.k8s.io -A -o yaml"
 POLICY_ENTRY="$POLICY_RES/kpg/sensitive-local"
+# The pool install creates and records; policy-apply attaches only to it.
+POOL_ENTRY="$POOL_RES/kpg/inference-pool"
 LIVE_UID_GET="get $POLICY_RES sensitive-local -n kpg --ignore-not-found -o jsonpath={.metadata.uid}"
 APPLY_KEY="apply -n kpg -f $LISTING -o json"
 CREATE_KEY="create -n kpg -f $LISTING --save-config -o json"

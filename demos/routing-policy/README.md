@@ -231,7 +231,10 @@ different file with `just demo routing-policy policy-apply path/to/policy.yaml`.
 Like `install`, `policy-apply` never adopts what it did not create: if an
 `InferencePolicy` with the file's name already exists and is not the one an earlier
 `policy-apply` created, it changes nothing and says how to proceed. Applying the same
-file again updates the policy it created.
+file again updates the policy it created. It attaches a policy only to the pool that
+`install` created and recorded: if the namespace or the pool is not in the playground's
+record (for example, a pool named `inference-pool` that you made yourself), it changes
+nothing and tells you to run `install` first.
 
 `status` shows the policy the pool's `policyRef` names (or `none`): that reference is
 the source of truth for which policy is in effect. For that policy it reports:

@@ -16,7 +16,7 @@ setup() {
 
 @test "policy_apply refuses an existing InferencePolicy the playground did not record" {
   check_passes
-  record namespace/kpg
+  record namespace/kpg "$POOL_ENTRY"
   live_uid foreign-1
   applies_as foreign-1
   in_effect
@@ -30,7 +30,7 @@ setup() {
 
 @test "policy_apply refuses a recorded policy that was deleted and created again" {
   check_passes
-  record_uids "$POLICY_ENTRY pol1" namespace/kpg "$POLICY_ENTRY"
+  record_uids "$POLICY_ENTRY pol1" namespace/kpg "$POOL_ENTRY" "$POLICY_ENTRY"
   live_uid pol2
   applies_as pol2
   in_effect
@@ -44,7 +44,7 @@ setup() {
 
 @test "policy_apply refuses a recorded policy with no recorded uid" {
   check_passes
-  record namespace/kpg "$POLICY_ENTRY"
+  record namespace/kpg "$POOL_ENTRY" "$POLICY_ENTRY"
   live_uid pol1
   applies_as pol1
   in_effect
@@ -57,7 +57,7 @@ setup() {
 
 @test "policy_apply re-applies its own recorded policy" {
   check_passes
-  record_uids "$POLICY_ENTRY pol1" namespace/kpg "$POLICY_ENTRY"
+  record_uids "$POLICY_ENTRY pol1" namespace/kpg "$POOL_ENTRY" "$POLICY_ENTRY"
   live_uid pol1
   applies_as pol1
   in_effect
@@ -69,7 +69,7 @@ setup() {
 
 @test "policy_apply dies if the object kubectl applied has a different uid than the one checked" {
   check_passes
-  record_uids "$POLICY_ENTRY pol1" namespace/kpg "$POLICY_ENTRY"
+  record_uids "$POLICY_ENTRY pol1" namespace/kpg "$POOL_ENTRY" "$POLICY_ENTRY"
   live_uid pol1
   applies_as pol9
   in_effect
@@ -83,7 +83,7 @@ setup() {
 # re-applies it, and uninstall deletes it.
 @test "reader flow: policy-apply, policy-apply again, then uninstall deletes the policy" {
   check_passes
-  record namespace/kpg
+  record namespace/kpg "$POOL_ENTRY"
   creates_as pol1
   applies_as pol1
   in_effect
@@ -124,7 +124,7 @@ setup() {
 # fails on the existing name, and the reader gets the same refusal.
 @test "policy_apply refuses a policy that appears between the check and the create" {
   check_passes
-  record namespace/kpg
+  record namespace/kpg "$POOL_ENTRY"
   reply_nth 2 kubectl "$LIVE_UID_GET" foreign-1
   reply_err kubectl "$CREATE_KEY" 'Error from server (AlreadyExists): inferencepolicies.kinference.buoyant.io "sensitive-local" already exists'
   reply_rc kubectl "$CREATE_KEY" 1
@@ -139,7 +139,7 @@ setup() {
 
 @test "policy_apply reports a failed create when no policy appeared" {
   check_passes
-  record namespace/kpg
+  record namespace/kpg "$POOL_ENTRY"
   reply_rc kubectl "$CREATE_KEY" 1
   in_effect
   pol "policy_apply ctx-a $LISTING"
