@@ -53,8 +53,10 @@ Pick one way to get a cluster. `PROVIDER` in your config says which.
 | `libvirt` | a VM on Linux (amd64 or arm64) with libvirt on this machine, or on a remote libvirt host over SSH, which also works from macOS | locally: `virsh`, `virt-install`, `qemu-img`, `cloud-localds` and `/dev/kvm`; for a remote host: a local `ssh`, with those tools and `/dev/kvm` on the host |
 | `existing` | a cluster you already have | a dedicated, disposable cluster |
 
-For every provider you also need `just`, `kubectl`, `helm` (version 3 or 4), `jq` and
-`curl`. `python3` and `bats` are needed only to run the playground's own test suite
+For every provider you also need `just`, `kubectl`, `helm` 4, `jq` and `curl`. Every
+run of the playground on a cluster used Helm 4. `prereqs` also accepts Helm 3, and the
+code handles its differences, but only the playground's stub tests have exercised that;
+it has not been run on a cluster. `python3` and `bats` are needed only to run the playground's own test suite
 (`just test`). `just demo routing-policy prereqs` checks the tools for your provider.
 
 `kinfctl` is downloaded by `prereqs` into `.state/bin`, from a pinned Kinference release

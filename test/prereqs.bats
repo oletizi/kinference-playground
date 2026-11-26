@@ -147,7 +147,9 @@ prereqs() {
   fake_tools kubectl helm jq curl just
   STUB_HELM_VERSION=v5.0.0 prereqs "PROVIDER=existing; LIBVIRT_HOST=; prereqs_check"
   assert_status 1
-  assert_output_has "helm version 'v5.0.0' is not supported"
+  assert_output_has "helm version 'v5.0.0' is not supported" || return 1
+  # The message claims only what was run: Helm 4 live, Helm 3 in stub tests.
+  assert_output_has "use Helm 4, which the playground was run with; Helm 3 is accepted, but only the playground's stub tests have exercised it" || return 1
   STUB_HELM_VERSION=v3.15.0 prereqs "PROVIDER=existing; LIBVIRT_HOST=; prereqs_check"
   assert_status 0
 }

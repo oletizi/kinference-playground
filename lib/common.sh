@@ -10,13 +10,15 @@ die() {
 }
 
 # helm_major: print 3 or 4 for the helm on PATH; die naming any other version.
+# Every run on a cluster used Helm 4; the Helm 3 differences (list -a) are
+# covered by stub tests only.
 helm_major() {
   local v
   v="$(helm version --template '{{.Version}}')" || die "cannot run helm version"
   case "$v" in
     v3.*) echo 3 ;;
     v4.*) echo 4 ;;
-    *) die "helm version '$v' is not supported; the playground works with Helm 3 or 4" ;;
+    *) die "helm version '$v' is not supported; use Helm 4, which the playground was run with; Helm 3 is accepted, but only the playground's stub tests have exercised it" ;;
   esac
 }
 
