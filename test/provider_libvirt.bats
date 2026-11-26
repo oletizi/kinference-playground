@@ -130,6 +130,57 @@ vol-create-as default $VM-seed.iso 0 --format raw" "$(vol_calls | head -n 4)"
   refute_log 'vol-delete|vol-create-as|virt-install'
 }
 
+# A volume is recorded only once this checkout's vol-create-as has made it:
+# a same-named volume that appears first makes the create fail, and must not
+# end up in the record, where a later cluster-up or cluster-down would delete it.
+@test "libvirt create: a failed disk create records no volume" {
+  cfg libvirt
+  libvirt_new_vm
+  reply_rc virsh "vol-create-as default $VM.qcow2 40G --format qcow2" 1
+  prov provider_up
+  assert_status 1 || return 1
+  assert_output_has "cannot create volume $VM.qcow2" || return 1
+  if [ -f "$DEMO/.state/libvirt-volumes" ]; then
+    run cat "$DEMO/.state/libvirt-volumes"
+    assert_eq "" "$output" || return 1
+  fi
+  refute_log 'virt-install'
+}
+
+@test "libvirt create: a failed seed create records only the disk it made" {
+  cfg libvirt
+  libvirt_new_vm
+  reply_rc virsh "vol-create-as default $VM-seed.iso 0 --format raw" 1
+  prov provider_up
+  assert_status 1 || return 1
+  assert_output_has "cannot create volume $VM-seed.iso" || return 1
+  run cat "$DEMO/.state/libvirt-volumes"
+  assert_eq $'local\tdefault\t'"$VM.qcow2" "$output"
+}
+
+@test "libvirt down with a marked domain leaves same-name volumes this checkout did not record" {
+  cfg libvirt
+  libvirt_domain "$VM"
+  virsh_vols default "$VM.qcow2" "$VM-seed.iso"
+  prov provider_down
+  assert_status 0 || return 1
+  assert_log "undefine $VM --remove-all-storage --nvram$" || return 1
+  refute_log 'vol-delete'
+}
+
+@test "libvirt down with a marked domain deletes a leftover volume this checkout recorded" {
+  cfg libvirt
+  libvirt_domain "$VM"
+  virsh_vols default "$VM.qcow2" "$VM-seed.iso"
+  mkdir -p "$DEMO/.state"
+  printf 'local\tdefault\t%s\n' "$VM-seed.iso" > "$DEMO/.state/libvirt-volumes"
+  prov provider_down
+  assert_status 0 || return 1
+  assert_log "vol-delete --pool default $VM-seed.iso$" || return 1
+  refute_log "vol-delete --pool default $VM.qcow2" || return 1
+  refute_file "$DEMO/.state/libvirt-volumes"
+}
+
 @test "libvirt down with no domain deletes only the volumes this checkout recorded" {
   cfg libvirt
   virsh_vols default "$VM.qcow2" "$VM-seed.iso"

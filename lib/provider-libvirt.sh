@@ -151,8 +151,10 @@ libvirt_down() {
     fi
     _virsh undefine "$VM_NAME" --remove-all-storage --nvram >/dev/null ||
       die "virsh undefine $VM_NAME failed on $(_lv_where)"
+    # undefine removed the domain's own disks. Any same-named volume left is
+    # not the domain's; delete it only if this checkout created it.
     pool="$(_lv_pool)" || exit 1
-    _lv_delete_volumes "$pool"
+    _lv_delete_volumes "$pool" recorded-only
   fi
   if [ -n "$LIBVIRT_HOST" ]; then _lv_tunnel_stop; fi
   _provider_remove_kubeconfig

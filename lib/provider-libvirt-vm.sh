@@ -52,14 +52,14 @@ _lv_vols_recorded_any() {
   [ -s "$f" ]
 }
 
-# _lv_vol_record <pool>: record both volume names before creating them.
+# _lv_vol_record <pool> <volume>: record a volume right after this checkout's
+# vol-create-as made it. Never before: a same-named volume that appears first
+# makes the create fail, and must not be recorded as the playground's.
 _lv_vol_record() {
-  local v f
+  local f
   f="$(_lv_vol_record_file)" || exit 1
   mkdir -p "${f%/*}" || die "cannot create ${f%/*}"
-  for v in $(_lv_vol_names); do
-    _lv_vol_recorded "$1" "$v" || _lv_vol_entry "$1" "$v" >> "$f" || die "cannot write $f"
-  done
+  _lv_vol_recorded "$1" "$2" || _lv_vol_entry "$1" "$2" >> "$f" || die "cannot write $f"
 }
 
 # _lv_vol_list <pool>: print the names of the pool's volumes, one per line.
@@ -176,11 +176,12 @@ _lv_volumes() (
   size="$(_lv_host sh -c 'wc -c < "$1"' sh "$tmp/seed.iso")" || die "cannot read the seed ISO size on $(_lv_where)"
   size="${size//[!0-9]/}"
   _lv_delete_volumes "$pool" recorded-only
-  _lv_vol_record "$pool"
   _virsh vol-create-as "$pool" "$VM_NAME.qcow2" "${disk}G" --format qcow2 >/dev/null || die "cannot create volume $VM_NAME.qcow2"
+  _lv_vol_record "$pool" "$VM_NAME.qcow2"
   _virsh vol-upload --pool "$pool" "$VM_NAME.qcow2" "$LIBVIRT_BASE_IMAGE" || die "cannot upload the guest image to $VM_NAME.qcow2"
   _virsh vol-resize --pool "$pool" "$VM_NAME.qcow2" "${disk}G" >/dev/null || die "cannot resize $VM_NAME.qcow2 to ${disk}GiB"
   _virsh vol-create-as "$pool" "$VM_NAME-seed.iso" "$size" --format raw >/dev/null || die "cannot create volume $VM_NAME-seed.iso"
+  _lv_vol_record "$pool" "$VM_NAME-seed.iso"
   _virsh vol-upload --pool "$pool" "$VM_NAME-seed.iso" "$tmp/seed.iso" || die "cannot upload the cloud-init seed"
 )
 
