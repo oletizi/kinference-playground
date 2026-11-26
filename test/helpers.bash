@@ -68,6 +68,13 @@ reply_rc() {
   printf '%s\n' "$3" > "$STUB_FIXTURES/$1/${key//\//%}.rc"
 }
 
+# reply_err <tool> <argv-without-context> <text>: that call prints <text> to stderr.
+reply_err() {
+  local key="$2"
+  mkdir -p "$STUB_FIXTURES/$1"
+  printf '%s\n' "$3" > "$STUB_FIXTURES/$1/${key//\//%}.err"
+}
+
 # reply_nth_rc <n> <tool> <argv-without-context> <status>: the n-th such call exits with <status>.
 reply_nth_rc() {
   local key="$3"

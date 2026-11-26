@@ -129,3 +129,55 @@ ready() {
   assert_status 1 || return 1
   assert_output_has "cannot read $IWS_RES/copy-a"
 }
+
+@test "status fails when the CRD lookup itself fails after a failed get" {
+  reply_rc kubectl "get $IWS_RES copy-a -n kpg --ignore-not-found -o json" 1
+  reply_rc kubectl "get crd $IWS_RES --ignore-not-found -o name" 1
+  pol "status_print ctx-a"
+  assert_status 1 || return 1
+  assert_output_has "cannot read $IWS_RES/copy-a" || return 1
+  assert_output_lacks "not installed"
+}
+
+@test "status still fails when the pool cannot be read for the policy although its CRD exists" {
+  pool_ref sensitive-local
+  reply_nth_rc 2 kubectl "get $POOL_RES inference-pool -n kpg --ignore-not-found -o json" 1
+  reply kubectl "get crd $POOL_RES --ignore-not-found -o name" "customresourcedefinition.apiextensions.k8s.io/$POOL_RES"
+  pol "status_print ctx-a"
+  assert_status 1 || return 1
+  assert_output_has "pool inference-pool: Accepted=True" || return 1
+  assert_output_has "cannot read pool inference-pool"
+}
+
+@test "status holds back kubectl's error when the type is not installed, and prints it when it stops" {
+  reply_rc kubectl "get $IWS_RES copy-a -n kpg --ignore-not-found -o json" 1
+  reply_err kubectl "get $IWS_RES copy-a -n kpg --ignore-not-found -o json" "error: the server doesn't have a resource type"
+  reply_rc kubectl "get $IWS_RES copy-b -n kpg --ignore-not-found -o json" 1
+  reply_rc kubectl "get $POOL_RES inference-pool -n kpg --ignore-not-found -o json" 1
+  pol "status_print ctx-a"
+  assert_status 0 || return 1
+  assert_output_lacks "doesn't have a resource type" || return 1
+  reply kubectl "get crd $IWS_RES --ignore-not-found -o name" "customresourcedefinition.apiextensions.k8s.io/$IWS_RES"
+  pol "status_print ctx-a"
+  assert_status 1 || return 1
+  assert_output_has "doesn't have a resource type"
+}
+
+@test "status notes an unfinished uninstall: objects recorded, Kinference CRDs gone" {
+  record namespace/kpg helmrelease/kpg/kinference
+  reply_rc kubectl "get $IWS_RES copy-a -n kpg --ignore-not-found -o json" 1
+  reply_rc kubectl "get $IWS_RES copy-b -n kpg --ignore-not-found -o json" 1
+  reply_rc kubectl "get $POOL_RES inference-pool -n kpg --ignore-not-found -o json" 1
+  pol "status_print ctx-a"
+  assert_status 0 || return 1
+  assert_output_has "an uninstall did not finish; run: just demo routing-policy uninstall"
+}
+
+@test "status after a clean uninstall has no unfinished-uninstall note" {
+  reply_rc kubectl "get $IWS_RES copy-a -n kpg --ignore-not-found -o json" 1
+  reply_rc kubectl "get $IWS_RES copy-b -n kpg --ignore-not-found -o json" 1
+  reply_rc kubectl "get $POOL_RES inference-pool -n kpg --ignore-not-found -o json" 1
+  pol "status_print ctx-a"
+  assert_status 0 || return 1
+  assert_output_lacks "did not finish"
+}

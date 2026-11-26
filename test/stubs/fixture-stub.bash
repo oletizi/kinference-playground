@@ -4,7 +4,8 @@
 #   Appends "<tool> <argv>" as one line to STUB_CALL_LOG, then answers from
 #   STUB_FIXTURES/<tool>/<key>, where <key> is the argv with the context flag
 #   and its value removed, words joined by single spaces, and every "/"
-#   written as "%". A "<key>.rc" file next to it sets the exit status.
+#   written as "%". A "<key>.rc" file next to it sets the exit status, and a
+#   "<key>.err" file is printed to stderr.
 #   A "<key>.<n>" file, if present, answers the n-th identical call instead,
 #   so an answer can change between calls (calls are counted in <key>.calls);
 #   likewise "<key>.<n>.rc" sets the n-th call's exit status, else "<key>.rc".
@@ -29,6 +30,7 @@ fixture_stub() {
   n=$(( $(cat "$file.calls" 2>/dev/null || echo 0) + 1 ))
   echo "$n" > "$file.calls"
   if [ -f "$file.$n" ]; then cat "$file.$n"; elif [ -f "$file" ]; then cat "$file"; fi
+  if [ -f "$file.err" ]; then cat "$file.err" >&2; fi
   if [ -f "$file.$n.rc" ]; then exit "$(cat "$file.$n.rc")"; fi
   if [ -f "$file.rc" ]; then exit "$(cat "$file.rc")"; fi
   exit 0
