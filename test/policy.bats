@@ -188,9 +188,9 @@ setup() {
 }
 
 
-@test "policy_apply checks, applies, records, attaches with its own field manager, and waits" {
+@test "policy_apply checks, creates, records, attaches with its own field manager, and waits" {
   check_passes
-  applies_as pol1
+  creates_as pol1
   reply_nth 1 kubectl "get $POLICY_RES sensitive-local $POLICY_GET_SUFFIX" \
     '{"metadata":{"generation":1},"spec":{},"status":{}}'
   policy_obj sensitive-local 1 1 True
@@ -202,7 +202,8 @@ setup() {
   assert_eq "sensitive-local" "$(cat "$DEMO/.state/applied-policy")" || return 1
   local checked created recorded patched
   checked="$(grep -n -F -- "kubectl --context ctx-a $LIVE_UID_GET" "$STUB_CALL_LOG" | cut -d: -f1)"
-  created="$(grep -n -E '^kubectl --context ctx-a apply -n kpg -f ' "$STUB_CALL_LOG" | cut -d: -f1)"
+  created="$(grep -n -F -- "kubectl --context ctx-a $CREATE_KEY" "$STUB_CALL_LOG" | cut -d: -f1)"
+  refute_log "apply -n kpg -f $LISTING" || return 1
   recorded="$(grep -n -E '^kubectl --context ctx-a apply -f -$' "$STUB_CALL_LOG" | cut -d: -f1)"
   patched="$(grep -n -E "^kubectl --context ctx-a patch $POOL_RES inference-pool -n kpg --type merge --field-manager=kinference-playground-policy " "$STUB_CALL_LOG" | cut -d: -f1)"
   [ -n "$checked" ] && [ -n "$created" ] && [ -n "$recorded" ] && [ -n "$patched" ] || return 1
@@ -226,7 +227,7 @@ setup() {
 
 @test "policy_apply dies naming the policy when it is not in effect in time" {
   check_passes
-  applies_as pol1
+  creates_as pol1
   policy_obj sensitive-local 2 1 True
   pool_ref sensitive-local
   pol "POLICY_WAIT_SECONDS=0 policy_apply ctx-a $LISTING"

@@ -84,15 +84,18 @@ setup() {
 @test "reader flow: policy-apply, policy-apply again, then uninstall deletes the policy" {
   check_passes
   record namespace/kpg
+  creates_as pol1
   applies_as pol1
   in_effect
   pol "policy_apply ctx-a $LISTING"
   assert_status 0 || return 1
+  assert_eq 1 "$(grep -c -F -- "kubectl --context ctx-a $CREATE_KEY" "$STUB_CALL_LOG")" || return 1
   record_from_last_write || return 1
   live_uid pol1
   pol "policy_apply ctx-a $LISTING"
   assert_status 0 || return 1
-  assert_eq 2 "$(grep -c -F -- "kubectl --context ctx-a $APPLY_KEY" "$STUB_CALL_LOG")" || return 1
+  assert_eq 1 "$(grep -c -F -- "kubectl --context ctx-a $CREATE_KEY" "$STUB_CALL_LOG")" || return 1
+  assert_eq 1 "$(grep -c -F -- "kubectl --context ctx-a $APPLY_KEY" "$STUB_CALL_LOG")" || return 1
   record_from_last_write || return 1
   empty_namespace kpg
   reply kubectl "api-resources --namespaced --verbs=list -o name" "$(printf '%s\n' "${TYPES[@]}" "$IPOL")"
@@ -113,6 +116,48 @@ setup() {
   pol 'own_cleanup ctx-a'
   assert_status 1 || return 1
   assert_output_has "crd/$IPOL: has custom resource $POLICY_ENTRY" || return 1
+  assert_output_has "namespace/kpg: holds $IPOL/sensitive-local" || return 1
+  refute_log 'delete|uninstall'
+}
+
+# A policy created by someone else between the check and the create: create
+# fails on the existing name, and the reader gets the same refusal.
+@test "policy_apply refuses a policy that appears between the check and the create" {
+  check_passes
+  record namespace/kpg
+  reply_nth 2 kubectl "$LIVE_UID_GET" foreign-1
+  reply_err kubectl "$CREATE_KEY" 'Error from server (AlreadyExists): inferencepolicies.kinference.buoyant.io "sensitive-local" already exists'
+  reply_rc kubectl "$CREATE_KEY" 1
+  in_effect
+  pol "policy_apply ctx-a $LISTING"
+  assert_status 1 || return 1
+  assert_output_has "$POLICY_ENTRY already exists and the playground did not create it" || return 1
+  refute_log "apply -n kpg -f $LISTING" || return 1
+  refute_log 'apply -f -$' || return 1
+  refute_log "patch $POOL_RES"
+}
+
+@test "policy_apply reports a failed create when no policy appeared" {
+  check_passes
+  record namespace/kpg
+  reply_rc kubectl "$CREATE_KEY" 1
+  in_effect
+  pol "policy_apply ctx-a $LISTING"
+  assert_status 1 || return 1
+  assert_output_has "kubectl create of $LISTING failed" || return 1
+  refute_log 'apply -f -$'
+}
+
+@test "uninstall refuses a policy entry recorded without a uid and says what to do" {
+  record namespace/kpg "$POLICY_ENTRY"
+  empty_namespace kpg
+  reply kubectl "api-resources --namespaced --verbs=list -o name" "$(printf '%s\n' "${TYPES[@]}" "$IPOL")"
+  objects kpg "$IPOL" '[{"metadata":{"name":"sensitive-local","uid":"pol1"}}]'
+  crd_present "$IPOL" '[{"metadata":{"name":"sensitive-local","namespace":"kpg","uid":"pol1"}}]'
+  pol 'own_cleanup ctx-a'
+  assert_status 1 || return 1
+  assert_output_has "$POLICY_ENTRY, which is recorded without a uid" || return 1
+  assert_output_has "kubectl --context ctx-a -n kpg delete $IPOL sensitive-local" || return 1
   assert_output_has "namespace/kpg: holds $IPOL/sensitive-local" || return 1
   refute_log 'delete|uninstall'
 }

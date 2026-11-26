@@ -118,12 +118,12 @@ load ownership_cleanup_helpers
 }
 
 @test "the recheck before an uninstall passes when the release's CRDs hold only recorded resources" {
-  record helmrelease/kpg/kinference-crds crd/$IPOL "$IPOL/kpg/mine"
+  record_uids "$IPOL/kpg/mine mine-uid" helmrelease/kpg/kinference-crds crd/$IPOL "$IPOL/kpg/mine"
   reply helm "list -n kpg -a -o json" '[{"name":"kinference-crds","namespace":"kpg"}]'
   reply kubectl "get crd -o json" "{\"items\":[{\"metadata\":{\"name\":\"$IPOL\",\"annotations\":{
     \"meta.helm.sh/release-name\":\"kinference-crds\",\"meta.helm.sh/release-namespace\":\"kpg\"}},
     \"spec\":{\"group\":\"kinference.buoyant.io\"}}]}"
-  reply kubectl "get $IPOL -A -o json" '{"items":[{"metadata":{"name":"mine","namespace":"kpg"}}]}'
+  reply kubectl "get $IPOL -A -o json" '{"items":[{"metadata":{"name":"mine","namespace":"kpg","uid":"mine-uid"}}]}'
   own 'own_cleanup ctx-a'
   assert_status 0
   assert_log 'uninstall kinference-crds -n kpg'

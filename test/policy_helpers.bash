@@ -76,6 +76,7 @@ OBJS_GET="get $POOL_RES,$IWS_RES,inferenceproviders.kinference.buoyant.io,refere
 POLICY_ENTRY="$POLICY_RES/kpg/sensitive-local"
 LIVE_UID_GET="get $POLICY_RES sensitive-local -n kpg --ignore-not-found -o jsonpath={.metadata.uid}"
 APPLY_KEY="apply -n kpg -f $LISTING -o json"
+CREATE_KEY="create -n kpg -f $LISTING --save-config -o json"
 
 with_pool() { printf 'check -n kpg --pool kpg/inference-pool %s %s' "$POOL_OBJECTS" "$*"; }
 
@@ -93,9 +94,14 @@ check_passes() {
 live_uid() { reply kubectl "$LIVE_UID_GET" "$1"; }
 
 # applies_as <uid>: kubectl apply of the listing reports the object with this uid.
-applies_as() {
-  reply kubectl "$APPLY_KEY" "$(jq -n --arg u "$1" '{kind: "InferencePolicy",
-    metadata: {name: "sensitive-local", namespace: "kpg", uid: $u}}')"
+applies_as() { reply kubectl "$APPLY_KEY" "$(_policy_json "$1")"; }
+
+# creates_as <uid>: kubectl create of the listing (no policy of that name yet)
+# reports the new object with this uid.
+creates_as() { reply kubectl "$CREATE_KEY" "$(_policy_json "$1")"; }
+
+_policy_json() {
+  jq -n --arg u "$1" '{kind: "InferencePolicy", metadata: {name: "sensitive-local", namespace: "kpg", uid: $u}}'
 }
 
 # no_mutating_calls_but_parse: nothing changed the cluster (the offline

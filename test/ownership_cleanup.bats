@@ -4,10 +4,10 @@ load ownership_cleanup_helpers
 # an && list, and no mid-test "! cmd", can fail a test (use refute_log).
 
 @test "cleanup deletes in order: other objects, releases, CRDs, namespaces" {
-  record namespace/kpg crd/$IPOL helmrelease/kpg/kinference deployments.apps/kpg/sim "$IPOL/kpg/p1"
+  record_uids "$IPOL/kpg/p1 p1-uid" namespace/kpg crd/$IPOL helmrelease/kpg/kinference deployments.apps/kpg/sim "$IPOL/kpg/p1"
   empty_namespace kpg
   helm_in_kpg
-  crd_present "$IPOL" '[{"metadata":{"name":"p1","namespace":"kpg"}}]'
+  crd_present "$IPOL" '[{"metadata":{"name":"p1","namespace":"kpg","uid":"p1-uid"}}]'
   own 'own_cleanup ctx-a'
   [ "$status" -eq 0 ]
   local rel obj cr ns crd
@@ -226,14 +226,14 @@ load ownership_cleanup_helpers
   refute_log 'uninstall|delete crd'
 }
 
-# policy-apply records the reader's policy by name; the file carries no
+# policy-apply records the reader's policy by name and uid; the file carries no
 # managed-by label, so the namespace check must accept it from the record.
-@test "cleanup accepts an unlabelled object in a recorded namespace that is recorded by name" {
-  record namespace/kpg "$IPOL/kpg/sensitive-local"
+@test "cleanup accepts an unlabelled object in a recorded namespace that is recorded with its uid" {
+  record_uids "$IPOL/kpg/sensitive-local pol1" namespace/kpg "$IPOL/kpg/sensitive-local"
   empty_namespace kpg
   reply kubectl "api-resources --namespaced --verbs=list -o name" "$(printf '%s\n' "${TYPES[@]}" "$IPOL")"
   objects kpg "$IPOL" '[{"metadata":{"name":"sensitive-local","uid":"pol1"}}]'
-  crd_present "$IPOL" '[{"metadata":{"name":"sensitive-local","namespace":"kpg"}}]'
+  crd_present "$IPOL" '[{"metadata":{"name":"sensitive-local","namespace":"kpg","uid":"pol1"}}]'
   own 'own_cleanup ctx-a'
   assert_status 0 || return 1
   assert_log "delete $IPOL sensitive-local -n kpg" || return 1

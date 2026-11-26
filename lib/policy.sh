@@ -170,7 +170,7 @@ _policy_owned_uid() {
 }
 
 policy_apply() {
-  local ctx="${1:-}" file="${2:-}" id name objs n out rc=0 state deadline wait poll now entry live uid
+  local ctx="${1:-}" file="${2:-}" id name objs n out rc=0 state deadline wait poll now entry live uid verb
   [ -n "$ctx" ] && [ -n "$file" ] || die "usage: policy_apply <kube-context> <file>"
   _policy_need_ns policy_apply
   policy_check "$file" "$ctx" || die "kinfctl check reported problems in $file (above); not applying it"
@@ -186,7 +186,15 @@ policy_apply() {
   entry="$POLICY_RES/$NAMESPACE/$name"
   live="$(_policy_owned_uid "$ctx" "$file" "$name" "$entry")" || exit 1
 
-  out="$(kubectl --context "$ctx" apply -n "$NAMESPACE" -f "$file" -o json)" || rc=$?
+  # No policy of that name: create, which fails if one appears meanwhile, so
+  # a policy someone else made is never patched. Our own recorded one: apply.
+  if [ -n "$live" ]; then
+    verb=apply
+    out="$(kubectl --context "$ctx" apply -n "$NAMESPACE" -f "$file" -o json)" || rc=$?
+  else
+    verb=create
+    out="$(kubectl --context "$ctx" create -n "$NAMESPACE" -f "$file" --save-config -o json)" || rc=$?
+  fi
   uid=""
   if [ -n "$out" ]; then uid="$(jq -r '.metadata.uid // empty' <<<"$out" 2>/dev/null || true)"; fi
   if [ -n "$live" ] && [ -n "$uid" ] && [ "$uid" != "$live" ]; then
@@ -194,9 +202,15 @@ policy_apply() {
   fi
   # Recorded, with its uid, as soon as kubectl reports it, so cleanup finds it.
   if [ -n "$uid" ]; then own_record_uid "$ctx" "$entry" "$uid"; fi
-  [ "$rc" -eq 0 ] || die "kubectl apply of $file failed (context $ctx)"
-  [ -n "$uid" ] || die "kubectl apply of $file did not report the object's uid (context $ctx); not recorded"
-  log "applied InferencePolicy $NAMESPACE/$name (uid $uid); recorded as $entry"
+  if [ "$rc" -ne 0 ]; then
+    # A failed create: if a policy of that name appeared meanwhile, refuse it
+    # as if it had been there at the check.
+    if [ "$verb" = create ]; then _policy_owned_uid "$ctx" "$file" "$name" "$entry" >/dev/null || exit 1; fi
+    die "kubectl $verb of $file failed (context $ctx)"
+  fi
+  [ -n "$uid" ] || die "kubectl $verb of $file did not report the object's uid (context $ctx); not recorded"
+  if [ "$verb" = create ]; then verb=created; else verb=applied; fi
+  log "$verb InferencePolicy $NAMESPACE/$name (uid $uid); recorded as $entry"
   state="$(_policy_demo_dir)/.state"
   mkdir -p "$state"
   printf '%s\n' "$name" >"$state/applied-policy"

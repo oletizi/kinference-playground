@@ -62,6 +62,11 @@ OWN_CLUSTER_OBJECTS=(
 # already exists is a conflict.
 OWN_PROVIDER_NS_SUFFIX=-provider
 
+# Resource types whose recorded entries stand for an object only together with
+# a recorded uid (data.uids): what policy-apply creates. cleanup refuses an
+# entry of these types that has no uid, instead of matching it by name.
+OWN_UID_REQUIRED=(inferencepolicies.kinference.buoyant.io)
+
 # --- helpers ---
 
 _OWN_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -126,16 +131,6 @@ _own_read_record() {
   json="$(_own_read_cm "$1" "$2")" || exit 1
   [ -n "$json" ] || return 0
   jq -r '.data.entries' <<<"$json" | grep -v '^$' || true
-}
-
-# _own_read_uids <ctx> <ns>: print the recorded uids as "<entry> <uid>" lines
-# (data.uids). policy-apply records the uid of each object it creates, so a
-# same-named object created later by someone else is not taken for it.
-_own_read_uids() {
-  local json
-  json="$(_own_read_cm "$1" "$2")" || exit 1
-  [ -n "$json" ] || return 0
-  jq -r '.data.uids // ""' <<<"$json" | grep -v '^$' || true
 }
 
 # _own_uid_of <entry> <uids>: print the uid recorded for <entry>; nothing if none.

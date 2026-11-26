@@ -7,14 +7,16 @@
 # Args: $ns (the namespace), $managed (the managed-by label value),
 #   $rels (array of the Helm release names recorded in $ns),
 #   $recorded (array of every entry in the ownership record),
-#   $uids (object: entry -> the uid recorded for it, from data.uids).
+#   $uids (object: entry -> the uid recorded for it, from data.uids),
+#   $need (array of resource types whose entries need a recorded uid).
 # Output: "<resource>/<name>" for each object that is not allowed.
 #
 # Allowed (the exception list):
 #   1. objects labelled app.kubernetes.io/managed-by=$managed, and objects
 #      recorded by name as "<resource>/$ns/<name>" (policy-apply records the
 #      reader's policy this way; the policy file carries no label). When the
-#      record holds a uid for the entry, only the object with that uid
+#      record holds a uid for the entry, only the object with that uid is
+#      allowed; for the types in $need (OWN_UID_REQUIRED) a uid is required
 #   2. objects Kubernetes creates in every namespace: the ServiceAccount
 #      "default" and the ConfigMap "kube-root-ca.crt"
 #   3. Events (events, events.events.k8s.io): records Kubernetes writes about
@@ -35,7 +37,9 @@
 def labelled: (.metadata.labels // {})["app.kubernetes.io/managed-by"] == $managed;
 
 def recorded: "\(._res)/\($ns)/\(.metadata.name)" as $e
-  | any($recorded[]; . == $e) and ($uids[$e] == null or $uids[$e] == .metadata.uid);
+  | ._res as $r
+  | any($recorded[]; . == $e)
+    and (if $uids[$e] == null then (any($need[]; . == $r) | not) else $uids[$e] == .metadata.uid end);
 
 def automatic:
   (._res == "serviceaccounts" and .metadata.name == "default")

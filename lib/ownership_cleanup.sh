@@ -46,10 +46,12 @@
 # refusal line per object in <ns> the playground may not delete. <entries> is
 # the ownership record, one entry per line; <uids> its "<entry> <uid>" lines.
 _own_ns_refusals() {
-  local ctx="$1" ns="$2" rels="$3" entries="$4" uids types res json items="" found r recorded
+  local ctx="$1" ns="$2" rels="$3" entries="$4" uids need types res json items="" found r recorded
   recorded="$(printf '%s\n' "$entries" | jq -R . | jq -sc 'map(select(. != ""))')" ||
     die "cannot read the ownership record entries"
   uids="$(_own_uids_json "$5")" || die "cannot read the ownership record uids"
+  need="$(printf '%s\n' "${OWN_UID_REQUIRED[@]}" | jq -R . | jq -sc .)" ||
+    die "cannot list the resource types that need a recorded uid"
   types="$(kubectl --context "$ctx" api-resources --namespaced --verbs=list -o name)" ||
     die "cannot list namespaced resource types (context $ctx)"
   [ -n "$types" ] || die "kubectl api-resources returned no namespaced resource types (context $ctx)"
@@ -62,7 +64,7 @@ _own_ns_refusals() {
     items+="$(jq -c --arg r "$res" '.items[] | . + {_res: $r}' <<<"$json")"$'\n'
   done <<<"$types"
   found="$(jq -rs --arg ns "$ns" --arg managed "$OWN_MANAGED_BY" --argjson rels "$rels" \
-    --argjson recorded "$recorded" --argjson uids "$uids" -f "$_OWN_LIB/ownership_namespace.jq" <<<"$items")" ||
+    --argjson recorded "$recorded" --argjson uids "$uids" --argjson need "$need" -f "$_OWN_LIB/ownership_namespace.jq" <<<"$items")" ||
     die "cannot evaluate the objects in namespace $ns"
   while read -r r; do
     if [ -n "$r" ]; then printf 'namespace/%s: holds %s, which the playground did not create\n' "$ns" "$r"; fi
@@ -95,7 +97,8 @@ _own_owner_ok() {
 
 # _own_crd_refusals <ctx> <crd> <entries> <releases-json> <uids>: print one
 # refusal line per custom resource of <crd> that is neither recorded (with the
-# recorded uid, when <uids> holds one for it), nor part of a recorded Helm
+# recorded uid, when <uids> holds one for it; a uid is required for the types
+# in OWN_UID_REQUIRED), nor part of a recorded Helm
 # release (<releases-json> holds "<namespace>/<release>" strings), nor
 # controlled by a recorded custom resource.
 _own_crd_refusals() {
@@ -118,6 +121,12 @@ _own_crd_refusals() {
     [ -n "$e" ] || continue
     if _own_recorded "$e" "$rec"; then
       want="$(_own_uid_of "$e" "$uids")"
+      if [ -z "$want" ] && _own_in "$crd" "${OWN_UID_REQUIRED[@]}"; then
+        if [ -n "$ns" ]; then name="kubectl --context $ctx -n $ns delete $crd ${e##*/}"; else name="kubectl --context $ctx delete $crd ${e##*/}"; fi
+        printf 'crd/%s: has custom resource %s, which is recorded without a uid, so the playground cannot tell that it created it. If it is yours to remove, delete it by hand (%s), then run uninstall again\n' \
+          "$crd" "$e" "$name"
+        continue
+      fi
       if [ -z "$want" ] || [ "$want" = "$self" ]; then continue; fi
       printf 'crd/%s: has custom resource %s with uid %s, but the playground recorded uid %s for it (it was created again outside the playground)\n' \
         "$crd" "$e" "${self:-unknown}" "$want"
