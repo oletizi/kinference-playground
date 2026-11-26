@@ -20,7 +20,8 @@ left. This demo gives you one working example you can read, edit, check and exer
 - three canned scenarios that send test load and print what the policy did.
 
 It is the companion to an article about Kinference routing policy. You do not need the
-article to use it, but the article explains what Listing 1 is for.
+article to use it. The article prints the example policy as its Listing 1, and this
+README calls it Listing 1 too; the article explains what it is for.
 
 All commands below run from the repository root with `just demo routing-policy <target>`.
 To list the targets: `just demo routing-policy default`. Policy file arguments (for
@@ -143,6 +144,9 @@ KUBECONFIG=demos/routing-policy/.state/kubeconfig kubectl --context kinference-p
 The VM is marked as the playground's. If a VM named `VM_NAME` exists without that
 marker, `cluster-up` and `cluster-down` stop and leave it alone; choose another
 `VM_NAME`. Running `cluster-up` on the playground's own running VM reuses it.
+The marker names the playground, not your checkout: use one checkout per `VM_NAME`.
+Two clones with the same `VM_NAME` on one machine or libvirt host each take the
+other's VM for their own, and `cluster-down` in either deletes it.
 
 ## 4. Install
 
