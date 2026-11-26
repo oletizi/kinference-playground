@@ -69,3 +69,47 @@ pool_ref() {
 
 # applied <name>: the playground last applied policy <name>.
 applied() { printf '%s\n' "$1" > "$DEMO/.state/applied-policy"; }
+
+ALONE="check -n kpg $LISTING"
+ALONE_JSON="check -n kpg -o json $LISTING"
+OBJS_GET="get $POOL_RES,$IWS_RES,inferenceproviders.kinference.buoyant.io,referencegrants.gateway.networking.k8s.io -A -o yaml"
+POLICY_ENTRY="$POLICY_RES/kpg/sensitive-local"
+LIVE_UID_GET="get $POLICY_RES sensitive-local -n kpg --ignore-not-found -o jsonpath={.metadata.uid}"
+APPLY_KEY="apply -n kpg -f $LISTING -o json"
+
+with_pool() { printf 'check -n kpg --pool kpg/inference-pool %s %s' "$POOL_OBJECTS" "$*"; }
+
+# check_passes: kinfctl passes the listing alone and with the pool.
+check_passes() {
+  parses_as "$LISTING" InferencePolicy sensitive-local
+  reply kinfctl "$ALONE" "$LISTING: kpg/sensitive-local: ok"
+  reply kinfctl "$ALONE_JSON" "$(checked_json kpg/sensitive-local)"
+  reply kubectl "$OBJS_GET" "kind: List"
+  reply kinfctl "$(with_pool "$LISTING")" "$LISTING: kpg/sensitive-local: ok"
+  reply kinfctl "$(with_pool -o json "$LISTING")" "$(checked_json kpg/sensitive-local)"
+}
+
+# live_uid <uid>: InferencePolicy sensitive-local exists in kpg with this uid.
+live_uid() { reply kubectl "$LIVE_UID_GET" "$1"; }
+
+# applies_as <uid>: kubectl apply of the listing reports the object with this uid.
+applies_as() {
+  reply kubectl "$APPLY_KEY" "$(jq -n --arg u "$1" '{kind: "InferencePolicy",
+    metadata: {name: "sensitive-local", namespace: "kpg", uid: $u}}')"
+}
+
+# no_mutating_calls_but_parse: nothing changed the cluster (the offline
+# annotate --local parse is not a change).
+no_mutating_calls_but_parse() {
+  grep -v -e ' annotate --local ' "$STUB_CALL_LOG" > "$WORK/calls.cluster" || true
+  if grep -E -- "$MUTATING" "$WORK/calls.cluster"; then
+    echo "unexpected cluster change(s) above" >&2
+    return 1
+  fi
+}
+
+# in_effect: the applied policy is in effect on the pool at once.
+in_effect() {
+  policy_obj sensitive-local 1 1 True
+  pool_ref sensitive-local
+}

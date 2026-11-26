@@ -164,6 +164,25 @@ load ownership_helpers
   no_mutating_calls
 }
 
+@test "own_record keeps the recorded uids" {
+  record_uids "x.kinference.buoyant.io/kpg/p uid-1" namespace/kpg x.kinference.buoyant.io/kpg/p
+  own 'own_record ctx-a helmrelease/kpg/kinference'
+  assert_status 0 || return 1
+  run jq -r '.data.uids' "$STUB_CALL_LOG.stdin"
+  assert_eq "x.kinference.buoyant.io/kpg/p uid-1" "$output"
+}
+
+@test "own_record_uid records the entry and replaces its uid, keeping the others" {
+  record_uids "$(printf '%s\n' "a.kinference.buoyant.io/kpg/q uid-9" "x.kinference.buoyant.io/kpg/p uid-1")" \
+    namespace/kpg x.kinference.buoyant.io/kpg/p
+  own 'own_record_uid ctx-a x.kinference.buoyant.io/kpg/p uid-2'
+  assert_status 0 || return 1
+  run jq -r '.data.uids' "$STUB_CALL_LOG.stdin"
+  assert_eq "$(printf '%s\n' "a.kinference.buoyant.io/kpg/q uid-9" "x.kinference.buoyant.io/kpg/p uid-2")" "$output" || return 1
+  run jq -r '.data.entries' "$STUB_CALL_LOG.stdin"
+  assert_eq "$(printf '%s\n' namespace/kpg x.kinference.buoyant.io/kpg/p)" "$output"
+}
+
 @test "own_record rejects a malformed entry and writes nothing" {
   own 'own_record ctx-a helmrelease/only-name'
   [ "$status" -eq 1 ]

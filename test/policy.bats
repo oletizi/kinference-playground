@@ -8,21 +8,6 @@ setup() {
   setup_policy
 }
 
-ALONE="check -n kpg $LISTING"
-ALONE_JSON="check -n kpg -o json $LISTING"
-OBJS_GET="get $POOL_RES,$IWS_RES,inferenceproviders.kinference.buoyant.io,referencegrants.gateway.networking.k8s.io -A -o yaml"
-
-with_pool() { printf 'check -n kpg --pool kpg/inference-pool %s %s' "$POOL_OBJECTS" "$*"; }
-
-# check_passes: kinfctl passes the listing alone and with the pool.
-check_passes() {
-  parses_as "$LISTING" InferencePolicy sensitive-local
-  reply kinfctl "$ALONE" "$LISTING: kpg/sensitive-local: ok"
-  reply kinfctl "$ALONE_JSON" "$(checked_json kpg/sensitive-local)"
-  reply kubectl "$OBJS_GET" "kind: List"
-  reply kinfctl "$(with_pool "$LISTING")" "$LISTING: kpg/sensitive-local: ok"
-  reply kinfctl "$(with_pool -o json "$LISTING")" "$(checked_json kpg/sensitive-local)"
-}
 
 @test "print-listing prints the listing's spec.rules exactly as the article fixture" {
   run "$REPO_ROOT/scripts/print-listing.sh" "$REPO_ROOT/demos/routing-policy/policies/listing-1.yaml"
@@ -205,25 +190,28 @@ check_passes() {
 
 @test "policy_apply checks, applies, records, attaches with its own field manager, and waits" {
   check_passes
-  reply kubectl "apply -n kpg -f $LISTING -o name" "inferencepolicy.kinference.buoyant.io/sensitive-local"
+  applies_as pol1
   reply_nth 1 kubectl "get $POLICY_RES sensitive-local $POLICY_GET_SUFFIX" \
     '{"metadata":{"generation":1},"spec":{},"status":{}}'
   policy_obj sensitive-local 1 1 True
   pool_ref sensitive-local
   pol "policy_apply ctx-a $LISTING"
-  assert_status 0
-  assert_output_has "in effect"
-  assert_output_has "inferencepolicies.kinference.buoyant.io/kpg/sensitive-local"
-  assert_eq "sensitive-local" "$(cat "$DEMO/.state/applied-policy")"
-  local created recorded patched
+  assert_status 0 || return 1
+  assert_output_has "in effect" || return 1
+  assert_output_has "inferencepolicies.kinference.buoyant.io/kpg/sensitive-local" || return 1
+  assert_eq "sensitive-local" "$(cat "$DEMO/.state/applied-policy")" || return 1
+  local checked created recorded patched
+  checked="$(grep -n -F -- "kubectl --context ctx-a $LIVE_UID_GET" "$STUB_CALL_LOG" | cut -d: -f1)"
   created="$(grep -n -E '^kubectl --context ctx-a apply -n kpg -f ' "$STUB_CALL_LOG" | cut -d: -f1)"
   recorded="$(grep -n -E '^kubectl --context ctx-a apply -f -$' "$STUB_CALL_LOG" | cut -d: -f1)"
   patched="$(grep -n -E "^kubectl --context ctx-a patch $POOL_RES inference-pool -n kpg --type merge --field-manager=kinference-playground-policy " "$STUB_CALL_LOG" | cut -d: -f1)"
-  [ -n "$created" ]
-  [ -n "$recorded" ]
-  [ -n "$patched" ]
-  [ "$created" -lt "$recorded" ]
-  [ "$recorded" -lt "$patched" ]
+  [ -n "$checked" ] && [ -n "$created" ] && [ -n "$recorded" ] && [ -n "$patched" ] || return 1
+  [ "$checked" -lt "$created" ] || return 1
+  [ "$created" -lt "$recorded" ] || return 1
+  [ "$recorded" -lt "$patched" ] || return 1
+  # The record holds the entry and the uid kubectl reported for the new object.
+  run jq -r '.data.uids' "$STUB_CALL_LOG.stdin"
+  assert_eq "$POLICY_ENTRY pol1" "$output" || return 1
   assert_log '"policyRef":\{"group":"kinference.buoyant.io","kind":"InferencePolicy","name":"sensitive-local"\}'
 }
 
@@ -238,7 +226,7 @@ check_passes() {
 
 @test "policy_apply dies naming the policy when it is not in effect in time" {
   check_passes
-  reply kubectl "apply -n kpg -f $LISTING -o name" "inferencepolicy.kinference.buoyant.io/sensitive-local"
+  applies_as pol1
   policy_obj sensitive-local 2 1 True
   pool_ref sensitive-local
   pol "POLICY_WAIT_SECONDS=0 policy_apply ctx-a $LISTING"
@@ -254,14 +242,4 @@ check_passes() {
   pol "policy_apply ctx-a $LISTING"
   assert_status 1
   assert_output_has "must hold exactly one object, an InferencePolicy"
-}
-
-# no_mutating_calls_but_parse: nothing changed the cluster (the offline
-# annotate --local parse is not a change).
-no_mutating_calls_but_parse() {
-  grep -v -e ' annotate --local ' "$STUB_CALL_LOG" > "$WORK/calls.cluster" || true
-  if grep -E -- "$MUTATING" "$WORK/calls.cluster"; then
-    echo "unexpected cluster change(s) above" >&2
-    return 1
-  fi
 }

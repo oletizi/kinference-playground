@@ -39,6 +39,27 @@ record() {
   reply kubectl "get configmap kinference-playground-owned -n kpg --ignore-not-found -o json" "$body"
 }
 
+# record_uids <uids> <entry>...: like record, and data.uids holds <uids>
+# ("<entry> <uid>" lines: the uid the playground recorded for an object it created).
+record_uids() {
+  local uids="$1" entries body
+  shift
+  entries="$(printf '%s\n' "$@")"
+  body="$(jq -n --arg e "$entries" --arg u "$uids" '{metadata: {name: "kinference-playground-owned",
+    labels: {"app.kubernetes.io/managed-by": "kinference-playground"}}, data: {entries: $e, uids: $u}}')"
+  reply kubectl "get configmap kinference-playground-owned -n kpg --ignore-not-found -o json" "$body"
+}
+
+# record_from_last_write: the ownership ConfigMap now reads back as the last
+# one the code under test applied (kubectl apply -f -), so a test can chain calls.
+record_from_last_write() {
+  local body
+  body="$(jq -s 'map(select(.kind == "ConfigMap" and .metadata.name == "kinference-playground-owned")) | last' \
+    "$STUB_CALL_LOG.stdin")" || return 1
+  [ "$body" != null ] || { echo "no ownership ConfigMap was written" >&2; return 1; }
+  reply kubectl "get configmap kinference-playground-owned -n kpg --ignore-not-found -o json" "$body"
+}
+
 # releases <name:namespace:chart>...: what helm list -A reports.
 releases() {
   local r out="[]" name ns chart

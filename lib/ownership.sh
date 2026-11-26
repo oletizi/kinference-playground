@@ -4,6 +4,7 @@
 #   own_preflight <ctx> <ns>     read-only: die listing every inventory item that exists
 #                                without the playground's record (a conflict)
 #   own_record <ctx> <entry>...  add entries to the ownership record (needs NAMESPACE)
+#   own_record_uid <ctx> <entry> <uid>  record an entry with the uid of the object created
 #   own_cleanup <ctx>            delete only recorded objects (lib/ownership_cleanup.sh)
 #
 # PROVIDER=existing means a dedicated, disposable cluster: the playground does
@@ -23,6 +24,10 @@
 #   <resource>/<name>                   any other cluster-scoped object
 # e.g. crd/inferencepolicies.kinference.buoyant.io,
 #      inferencepolicies.kinference.buoyant.io/kpg/route-by-model.
+# Its data key "uids", when present, holds "<entry> <uid>" lines: the uid of
+# an object policy-apply created (own_record_uid). Such an entry stands only
+# for the object with that uid; cleanup refuses a same-named object with
+# another uid (deleted and created again outside the playground).
 
 # --- Inventory: what install creates (one place; install and cleanup reuse it) ---
 
@@ -97,9 +102,9 @@ _own_valid_entry() {
   [[ "$1" =~ ^$seg/$seg(/$seg)?$ ]]
 }
 
-# _own_read_record <ctx> <ns>: print the recorded entries, one per line; nothing
-# if the ConfigMap does not exist. Dies if it exists without the playground's label.
-_own_read_record() {
+# _own_read_cm <ctx> <ns>: print the record ConfigMap as JSON; nothing if it
+# does not exist. Dies if it exists without the playground's label or entries.
+_own_read_cm() {
   local ctx="$1" ns="$2" json
   json="$(kubectl --context "$ctx" get configmap "$OWN_RECORD_NAME" -n "$ns" --ignore-not-found -o json)" ||
     die "cannot read ConfigMap $OWN_RECORD_NAME in namespace $ns (context $ctx)"
@@ -109,7 +114,41 @@ _own_read_record() {
     die "ConfigMap $OWN_RECORD_NAME in namespace $ns is not labelled app.kubernetes.io/managed-by=$OWN_MANAGED_BY; the playground did not write it. Use a dedicated cluster or remove it"
   jq -e '.data.entries | type == "string"' >/dev/null <<<"$json" ||
     die "ConfigMap $OWN_RECORD_NAME in namespace $ns has no data.entries"
+  jq -e '(.data.uids // "") | type == "string"' >/dev/null <<<"$json" ||
+    die "ConfigMap $OWN_RECORD_NAME in namespace $ns has a data.uids that is not text"
+  printf '%s\n' "$json"
+}
+
+# _own_read_record <ctx> <ns>: print the recorded entries, one per line; nothing
+# if the ConfigMap does not exist.
+_own_read_record() {
+  local json
+  json="$(_own_read_cm "$1" "$2")" || exit 1
+  [ -n "$json" ] || return 0
   jq -r '.data.entries' <<<"$json" | grep -v '^$' || true
+}
+
+# _own_read_uids <ctx> <ns>: print the recorded uids as "<entry> <uid>" lines
+# (data.uids). policy-apply records the uid of each object it creates, so a
+# same-named object created later by someone else is not taken for it.
+_own_read_uids() {
+  local json
+  json="$(_own_read_cm "$1" "$2")" || exit 1
+  [ -n "$json" ] || return 0
+  jq -r '.data.uids // ""' <<<"$json" | grep -v '^$' || true
+}
+
+# _own_uid_of <entry> <uids>: print the uid recorded for <entry>; nothing if none.
+_own_uid_of() {
+  local e u
+  while read -r e u; do
+    if [ "$e" = "$1" ]; then printf '%s\n' "$u"; return 0; fi
+  done <<<"$2"
+}
+
+# _own_uids_json <uids>: the "<entry> <uid>" lines as a JSON object.
+_own_uids_json() {
+  printf '%s\n' "$1" | jq -R 'split(" ")' | jq -sc 'map(select(length == 2) | {(.[0]): .[1]}) | add // {}'
 }
 
 # --- own_preflight ---
@@ -176,13 +215,14 @@ own_preflight() {
 # --- own_record ---
 
 own_record() {
-  local ctx="${1:-}" e rec bad=() manifest added=0
+  local ctx="${1:-}" e rec bad=() added=0
   [ "$#" -ge 2 ] && [ -n "$ctx" ] || die "usage: own_record <kube-context> <entry>..."
   shift
   [ -n "${NAMESPACE:-}" ] || die "own_record: NAMESPACE is not set; call config_load first"
   for e in "$@"; do _own_valid_entry "$e" || bad+=("$e"); done
   [ "${#bad[@]}" -eq 0 ] || die "own_record: malformed entr(y/ies): ${bad[*]} (see the forms in lib/ownership.sh)"
-  rec="$(_own_read_record "$ctx" "$NAMESPACE")" || exit 1
+  _own_load "$ctx"
+  rec="$_OWN_REC"
   for e in "$@"; do
     _own_recorded "$e" "$rec" && continue
     if [ -n "$rec" ]; then rec+=$'\n'"$e"; else rec="$e"; fi
@@ -190,12 +230,50 @@ own_record() {
   done
   # Everything already recorded: leave the ConfigMap untouched.
   [ "$added" = 1 ] || return 0
+  _own_write "$ctx" "$rec" "$_OWN_UIDS"
+}
+
+# own_record_uid <ctx> <entry> <uid>: record <entry> (if it is not yet) and the
+# uid of the object the playground created for it, in one write.
+own_record_uid() {
+  local ctx="${1:-}" entry="${2:-}" uid="${3:-}" rec e u kept=""
+  [ -n "$ctx" ] && [ -n "$entry" ] && [ -n "$uid" ] || die "usage: own_record_uid <kube-context> <entry> <uid>"
+  [ -n "${NAMESPACE:-}" ] || die "own_record_uid: NAMESPACE is not set; call config_load first"
+  _own_valid_entry "$entry" || die "own_record_uid: malformed entry: $entry (see the forms in lib/ownership.sh)"
+  [[ "$uid" =~ ^[A-Za-z0-9-]+$ ]] || die "own_record_uid: '$uid' is not a Kubernetes uid"
+  _own_load "$ctx"
+  rec="$_OWN_REC"
+  if ! _own_recorded "$entry" "$rec"; then
+    if [ -n "$rec" ]; then rec+=$'\n'"$entry"; else rec="$entry"; fi
+  fi
+  while read -r e u; do
+    if [ -n "$e" ] && [ "$e" != "$entry" ]; then kept+="$e $u"$'\n'; fi
+  done <<<"$_OWN_UIDS"
+  _own_write "$ctx" "$rec" "$kept$entry $uid"
+}
+
+# _own_load <ctx>: read the record in NAMESPACE once into _OWN_REC (entries)
+# and _OWN_UIDS ("<entry> <uid>" lines).
+_own_load() {
+  local json
+  json="$(_own_read_cm "$1" "$NAMESPACE")" || exit 1
+  _OWN_REC=""; _OWN_UIDS=""
+  [ -n "$json" ] || return 0
+  _OWN_REC="$(jq -r '.data.entries' <<<"$json" | grep -v '^$' || true)"
+  _OWN_UIDS="$(jq -r '.data.uids // ""' <<<"$json" | grep -v '^$' || true)"
+}
+
+# _own_write <ctx> <entries> <uids>: write the record ConfigMap in NAMESPACE
+# (data.uids only when there are uids).
+_own_write() {
+  local manifest
   manifest="$(jq -n --arg n "$OWN_RECORD_NAME" --arg ns "$NAMESPACE" --arg m "$OWN_MANAGED_BY" \
-    --arg e "$rec"$'\n' '{apiVersion: "v1", kind: "ConfigMap",
+    --arg e "$2"$'\n' --arg u "$3" '{apiVersion: "v1", kind: "ConfigMap",
       metadata: {name: $n, namespace: $ns, labels: {"app.kubernetes.io/managed-by": $m}},
-      data: {entries: $e}}')" || die "own_record: cannot build the ConfigMap $OWN_RECORD_NAME"
-  kubectl --context "$ctx" apply -f - >/dev/null <<<"$manifest" ||
-    die "cannot write ConfigMap $OWN_RECORD_NAME in namespace $NAMESPACE (context $ctx); does the namespace exist?"
+      data: ({entries: $e} + (if $u == "" then {} else {uids: ($u + "\n")} end))}')" ||
+    die "own_record: cannot build the ConfigMap $OWN_RECORD_NAME"
+  kubectl --context "$1" apply -f - >/dev/null <<<"$manifest" ||
+    die "cannot write ConfigMap $OWN_RECORD_NAME in namespace $NAMESPACE (context $1); does the namespace exist?"
 }
 
 # shellcheck source=lib/ownership_cleanup.sh

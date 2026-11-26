@@ -150,8 +150,27 @@ _policy_patch_ref() {
     die "cannot set spec.policyRef on pool $POLICY_POOL in namespace $NAMESPACE (context $1)"
 }
 
+# _policy_owned_uid <ctx> <file> <name> <entry>: before applying, follow
+# install's rule (never adopt what the playground did not create). Print the
+# live policy's uid when it exists and is the one the playground recorded;
+# print nothing when no policy of that name exists; die otherwise.
+_policy_owned_uid() {
+  local ctx="$1" file="$2" name="$3" entry="$4" live recorded fix
+  live="$(kubectl --context "$ctx" get "$POLICY_RES" "$name" -n "$NAMESPACE" --ignore-not-found \
+    -o 'jsonpath={.metadata.uid}')" || die "cannot read $POLICY_RES $name in namespace $NAMESPACE (context $ctx)"
+  [ -n "$live" ] || return 0
+  _own_load "$ctx"
+  fix="policy-apply changed nothing. If that policy is yours to remove, delete it (kubectl --context $ctx -n $NAMESPACE delete $POLICY_RES $name) and run policy-apply again; otherwise give your policy another metadata.name in $file"
+  _own_recorded "$entry" "$_OWN_REC" ||
+    die "$entry already exists and the playground did not create it. $fix"
+  recorded="$(_own_uid_of "$entry" "$_OWN_UIDS")"
+  [ "$recorded" = "$live" ] ||
+    die "$entry is not the object the playground created: its uid is $live, and the playground recorded ${recorded:-none} (it was deleted and created again, or recorded by an older playground). $fix"
+  printf '%s\n' "$live"
+}
+
 policy_apply() {
-  local ctx="${1:-}" file="${2:-}" id name objs n out rc=0 state deadline wait poll now
+  local ctx="${1:-}" file="${2:-}" id name objs n out rc=0 state deadline wait poll now entry live uid
   [ -n "$ctx" ] && [ -n "$file" ] || die "usage: policy_apply <kube-context> <file>"
   _policy_need_ns policy_apply
   policy_check "$file" "$ctx" || die "kinfctl check reported problems in $file (above); not applying it"
@@ -164,11 +183,20 @@ policy_apply() {
     die "$file sets namespace ${id%%/*}; the policy must be in NAMESPACE ($NAMESPACE), next to the pool. Leave the namespace out"
   name="${id#*/}"
 
-  out="$(kubectl --context "$ctx" apply -n "$NAMESPACE" -f "$file" -o name)" || rc=$?
-  # Recorded as soon as kubectl reports it, so cleanup finds it.
-  if [ -n "$out" ]; then own_record "$ctx" "$POLICY_RES/$NAMESPACE/$name"; fi
+  entry="$POLICY_RES/$NAMESPACE/$name"
+  live="$(_policy_owned_uid "$ctx" "$file" "$name" "$entry")" || exit 1
+
+  out="$(kubectl --context "$ctx" apply -n "$NAMESPACE" -f "$file" -o json)" || rc=$?
+  uid=""
+  if [ -n "$out" ]; then uid="$(jq -r '.metadata.uid // empty' <<<"$out" 2>/dev/null || true)"; fi
+  if [ -n "$live" ] && [ -n "$uid" ] && [ "$uid" != "$live" ]; then
+    die "kubectl apply of $file changed $entry with uid $uid, but the one checked just before had uid $live; it was replaced meanwhile. Check it with: kubectl --context $ctx -n $NAMESPACE get $POLICY_RES $name -o yaml"
+  fi
+  # Recorded, with its uid, as soon as kubectl reports it, so cleanup finds it.
+  if [ -n "$uid" ]; then own_record_uid "$ctx" "$entry" "$uid"; fi
   [ "$rc" -eq 0 ] || die "kubectl apply of $file failed (context $ctx)"
-  log "applied $out; recorded as $POLICY_RES/$NAMESPACE/$name"
+  [ -n "$uid" ] || die "kubectl apply of $file did not report the object's uid (context $ctx); not recorded"
+  log "applied InferencePolicy $NAMESPACE/$name (uid $uid); recorded as $entry"
   state="$(_policy_demo_dir)/.state"
   mkdir -p "$state"
   printf '%s\n' "$name" >"$state/applied-policy"

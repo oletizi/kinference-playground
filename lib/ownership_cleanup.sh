@@ -42,13 +42,14 @@
 # before it gives up. A late refusal stops cleanup there (exit non-zero,
 # record kept). Recorded items already gone are skipped.
 
-# _own_ns_refusals <ctx> <ns> <release-names-json> <entries>: print one refusal
-# line per object in <ns> the playground may not delete. <entries> is the
-# ownership record, one entry per line.
+# _own_ns_refusals <ctx> <ns> <release-names-json> <entries> <uids>: print one
+# refusal line per object in <ns> the playground may not delete. <entries> is
+# the ownership record, one entry per line; <uids> its "<entry> <uid>" lines.
 _own_ns_refusals() {
-  local ctx="$1" ns="$2" rels="$3" entries="$4" types res json items="" found r recorded
+  local ctx="$1" ns="$2" rels="$3" entries="$4" uids types res json items="" found r recorded
   recorded="$(printf '%s\n' "$entries" | jq -R . | jq -sc 'map(select(. != ""))')" ||
     die "cannot read the ownership record entries"
+  uids="$(_own_uids_json "$5")" || die "cannot read the ownership record uids"
   types="$(kubectl --context "$ctx" api-resources --namespaced --verbs=list -o name)" ||
     die "cannot list namespaced resource types (context $ctx)"
   [ -n "$types" ] || die "kubectl api-resources returned no namespaced resource types (context $ctx)"
@@ -61,7 +62,7 @@ _own_ns_refusals() {
     items+="$(jq -c --arg r "$res" '.items[] | . + {_res: $r}' <<<"$json")"$'\n'
   done <<<"$types"
   found="$(jq -rs --arg ns "$ns" --arg managed "$OWN_MANAGED_BY" --argjson rels "$rels" \
-    --argjson recorded "$recorded" -f "$_OWN_LIB/ownership_namespace.jq" <<<"$items")" ||
+    --argjson recorded "$recorded" --argjson uids "$uids" -f "$_OWN_LIB/ownership_namespace.jq" <<<"$items")" ||
     die "cannot evaluate the objects in namespace $ns"
   while read -r r; do
     if [ -n "$r" ]; then printf 'namespace/%s: holds %s, which the playground did not create\n' "$ns" "$r"; fi
@@ -92,12 +93,13 @@ _own_owner_ok() {
   [ -n "$json" ] && [ "$(jq -r '.metadata.uid' <<<"$json")" = "$uid" ]
 }
 
-# _own_crd_refusals <ctx> <crd> <entries> <releases-json>: print one refusal
-# line per custom resource of <crd> that is neither recorded, nor part of a
-# recorded Helm release (<releases-json> holds "<namespace>/<release>"
-# strings), nor controlled by a recorded custom resource.
+# _own_crd_refusals <ctx> <crd> <entries> <releases-json> <uids>: print one
+# refusal line per custom resource of <crd> that is neither recorded (with the
+# recorded uid, when <uids> holds one for it), nor part of a recorded Helm
+# release (<releases-json> holds "<namespace>/<release>" strings), nor
+# controlled by a recorded custom resource.
 _own_crd_refusals() {
-  local ctx="$1" crd="$2" rec="$3" rels="$4" json list e ns api kind name uid
+  local ctx="$1" crd="$2" rec="$3" rels="$4" uids="$5" json list e ns api kind name uid self want
   json="$(kubectl --context "$ctx" get "$crd" -A -o json)" ||
     die "cannot list custom resources of $crd (context $ctx)"
   jq -e '.items | type == "array"' >/dev/null 2>&1 <<<"$json" ||
@@ -110,11 +112,17 @@ _own_crd_refusals() {
     | [ (if .metadata.namespace then "\($crd)/\(.metadata.namespace)/\(.metadata.name)"
          else "\($crd)/\(.metadata.name)" end),
         (.metadata.namespace // ""), ($c.apiVersion // ""), ($c.kind // ""),
-        ($c.name // ""), ($c.uid // "") ] | join("\u001f")' <<<"$json")" ||
+        ($c.name // ""), ($c.uid // ""), (.metadata.uid // "") ] | join("\u001f")' <<<"$json")" ||
     die "cannot evaluate the custom resources of $crd"
-  while IFS=$'\037' read -r e ns api kind name uid; do
+  while IFS=$'\037' read -r e ns api kind name uid self; do
     [ -n "$e" ] || continue
-    _own_recorded "$e" "$rec" && continue
+    if _own_recorded "$e" "$rec"; then
+      want="$(_own_uid_of "$e" "$uids")"
+      if [ -z "$want" ] || [ "$want" = "$self" ]; then continue; fi
+      printf 'crd/%s: has custom resource %s with uid %s, but the playground recorded uid %s for it (it was created again outside the playground)\n' \
+        "$crd" "$e" "${self:-unknown}" "$want"
+      continue
+    fi
     if [ -n "$uid" ] && _own_owner_ok "$ctx" "$ns" "$api" "$kind" "$name" "$uid" "$rec"; then continue; fi
     printf 'crd/%s: has custom resource %s, which the playground did not create\n' "$crd" "$e"
   done <<<"$list"
@@ -201,11 +209,12 @@ _own_delete_object() {
 }
 
 own_cleanup() {
-  local ctx="${1:-}" rec e ns name g group refusals="" rels_json i crd rel_crds nsrels crd_rows
+  local ctx="${1:-}" rec uids e ns name g group refusals="" rels_json i crd rel_crds nsrels crd_rows
   local releases=() others=() namespaces=() crds=() check_crds=() delete_crds=()
   [ -n "$ctx" ] || die "usage: own_cleanup <kube-context>"
   [ -n "${NAMESPACE:-}" ] || die "own_cleanup: NAMESPACE is not set; call config_load first"
-  rec="$(_own_read_record "$ctx" "$NAMESPACE")" || exit 1
+  _own_load "$ctx"
+  rec="$_OWN_REC"; uids="$_OWN_UIDS"
   if [ -z "$rec" ]; then
     log "nothing recorded in ConfigMap $OWN_RECORD_NAME (namespace $NAMESPACE); nothing to clean up"
     return 0
@@ -241,11 +250,11 @@ own_cleanup() {
 
   for ns in ${namespaces[@]+"${namespaces[@]}"}; do
     nsrels="$(_own_ns_releases "$ns" ${releases[@]+"${releases[@]}"})" || exit 1
-    refusals+="$(_own_ns_refusals "$ctx" "$ns" "$nsrels" "$rec")" || exit 1
+    refusals+="$(_own_ns_refusals "$ctx" "$ns" "$nsrels" "$rec" "$uids")" || exit 1
     refusals+=$'\n'
   done
   for name in ${check_crds[@]+"${check_crds[@]}"}; do
-    refusals+="$(_own_crd_refusals "$ctx" "$name" "$rec" "$rels_json")" || exit 1
+    refusals+="$(_own_crd_refusals "$ctx" "$name" "$rec" "$rels_json" "$uids")" || exit 1
     refusals+=$'\n'
   done
   _own_refuse "deleting these would delete objects the playground did not create. Nothing was deleted. Move or remove those objects, then run cleanup again" \
@@ -264,7 +273,7 @@ own_cleanup() {
     rel_crds="$(_own_release_crds "$ctx" "$ns" "$name")" || exit 1
     while read -r crd; do
       [ -n "$crd" ] || continue
-      refusals="$(_own_late_refusals _own_crd_refusals "$ctx" "$crd" "$rec" "$rels_json")" || exit 1
+      refusals="$(_own_late_refusals _own_crd_refusals "$ctx" "$crd" "$rec" "$rels_json" "$uids")" || exit 1
       _own_refuse "found just before uninstalling Helm release $name, which would delete CRD $crd; cleanup stopped there and the record is kept. Move or remove those objects, then run cleanup again" "$refusals"
     done <<<"$rel_crds"
     helm --kube-context "$ctx" uninstall "$name" -n "$ns" --wait ||
@@ -272,14 +281,14 @@ own_cleanup() {
   done
   for name in ${delete_crds[@]+"${delete_crds[@]}"}; do
     _own_crd_present "$ctx" "$name" || continue
-    refusals="$(_own_late_refusals _own_crd_refusals "$ctx" "$name" "$rec" "$rels_json")" || exit 1
+    refusals="$(_own_late_refusals _own_crd_refusals "$ctx" "$name" "$rec" "$rels_json" "$uids")" || exit 1
     _own_refuse "found just before deleting CRD $name; cleanup stopped there and the record is kept. Move or remove those objects, then run cleanup again" "$refusals"
     kubectl --context "$ctx" delete crd "$name" --ignore-not-found --wait=true ||
       die "cannot delete CRD $name (context $ctx)"
   done
   for ns in ${namespaces[@]+"${namespaces[@]}"}; do
     nsrels="$(_own_ns_releases "$ns" ${releases[@]+"${releases[@]}"})" || exit 1
-    refusals="$(_own_late_refusals _own_ns_refusals "$ctx" "$ns" "$nsrels" "$rec")" || exit 1
+    refusals="$(_own_late_refusals _own_ns_refusals "$ctx" "$ns" "$nsrels" "$rec" "$uids")" || exit 1
     _own_refuse "found just before deleting namespace $ns; cleanup stopped there and the record is kept. Move or remove those objects, then run cleanup again" "$refusals"
     kubectl --context "$ctx" delete namespace "$ns" --ignore-not-found --wait=true ||
       die "cannot delete namespace $ns (context $ctx)"
