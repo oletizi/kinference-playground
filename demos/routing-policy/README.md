@@ -64,15 +64,17 @@ and linux-arm64, so Intel Macs are not supported.
 **Host resources (lima and libvirt).** The example config sizes the VM at 2 CPUs
 (`VM_CPUS=2`), 4 GiB of memory (`VM_MEMORY=4GiB`) and a 20 GiB disk (`VM_DISK=20GiB`).
 The machine that runs the VM needs that much free memory and disk in addition to what
-it already uses. In two measured runs of every scenario (one with libvirt; one with
-Lima at these sizes, from `cluster-up` on), the guest used at most 1159 MiB of memory
-and 2.8 GiB of disk. Lower or raise the `VM_*` values in `config.local.env` to suit
-your machine.
+it already uses. In two runs of every scenario that the maintainers measured (one with
+libvirt at 4 CPUs and 8 GiB; one with Lima at these sizes, sampled from partway through
+`cluster-up`), the guest's memory in use peaked at 1159 MiB, not counting up to 1468 MiB
+of buffers and page cache, and its disk use at 2.8 GiB. You can lower or raise the
+`VM_*` values in `config.local.env`; sizes below these defaults were not tested.
 
 **libvirt.** The machine that runs libvirt (this one, or the remote host) needs an
 `osinfo-db` new enough for `--os-variant ubuntu24.04`. Check it there with
 `virt-install --osinfo list | grep -w ubuntu24.04`, which prints a line naming it when it
-is known.
+is known. `--osinfo` needs virt-install 4.0 or later; with an older one, use
+`osinfo-query os | grep -w ubuntu24.04` (from libosinfo's tools) instead.
 
 **libvirt on a remote host.** Set `LIBVIRT_HOST=user@host` with key-based SSH login. The
 tools and `/dev/kvm` must be on that host.
@@ -226,6 +228,10 @@ just demo routing-policy policy-apply
 `spec.policyRef` to it, and waits until it is in effect. A policy that `kinfctl`
 rejects is not applied. Running `install` again leaves the `policyRef` set. Apply a
 different file with `just demo routing-policy policy-apply path/to/policy.yaml`.
+Like `install`, `policy-apply` never adopts what it did not create: if an
+`InferencePolicy` with the file's name already exists and is not the one an earlier
+`policy-apply` created, it changes nothing and says how to proceed. Applying the same
+file again updates the policy it created.
 
 `status` shows the policy the pool's `policyRef` names (or `none`): that reference is
 the source of truth for which policy is in effect. For that policy it reports:
