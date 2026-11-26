@@ -131,6 +131,9 @@ lima_cfg() {
   [ "$status" -eq 0 ]
   assert_output_has "PROVIDER=lima"
   assert_output_has "VM_NAME=kinference-playground"
+  assert_output_has "VM_CPUS=2"
+  assert_output_has "VM_MEMORY=4GiB"
+  assert_output_has "VM_DISK=20GiB"
   assert_output_has "GATEWAY_LOCAL_PORT=8080"
 }
 

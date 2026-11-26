@@ -61,6 +61,13 @@ For every provider you also need `just`, `kubectl`, `helm` (version 3 or 4), `jq
 and checked against a pinned sha256. Releases exist only for darwin-arm64, linux-amd64
 and linux-arm64, so Intel Macs are not supported.
 
+**Host resources (lima and libvirt).** The example config sizes the VM at 2 CPUs
+(`VM_CPUS=2`), 4 GiB of memory (`VM_MEMORY=4GiB`) and a 20 GiB disk (`VM_DISK=20GiB`).
+The machine that runs the VM needs that much free memory and disk in addition to what
+it already uses. In one measured run of every scenario, the guest used at most 1159 MiB
+of memory and 2.7 GiB of disk. Lower or raise the `VM_*` values in `config.local.env` to
+suit your machine.
+
 **libvirt.** The machine that runs libvirt (this one, or the remote host) needs an
 `osinfo-db` new enough for `--os-variant ubuntu24.04`. Check it there with
 `virt-install --osinfo list | grep -w ubuntu24.04`, which prints a line naming it when it
@@ -91,7 +98,7 @@ only `existing` uses: with `lima` or `libvirt`, leave it as it is.
 - `PROVIDER`: `lima`, `libvirt` or `existing`. With `existing`, set `KUBE_CONTEXT` to the
   context of the dedicated cluster (`kubectl config get-contexts` lists yours).
 - `VM_NAME`, `VM_CPUS`, `VM_MEMORY`, `VM_DISK`: the VM for lima and libvirt. `VM_MEMORY`
-  and `VM_DISK` are written `<n>GiB`, for example `8GiB`. `VM_NAME` is a hostname label:
+  and `VM_DISK` are written `<n>GiB`, for example `4GiB`. `VM_NAME` is a hostname label:
   lowercase letters, digits and `-`.
 - `LIBVIRT_HOST`: empty for libvirt on this machine, or `user@host`.
 - `GATEWAY_LOCAL_PORT`: the local port the scenarios forward the gateway to (default 8080).
@@ -463,8 +470,12 @@ so after you deal with the listed objects you can run `uninstall` again.
 `demos/routing-policy/.state/`, among them what the playground downloaded (`kinfctl`
 and the Gateway API manifest, kept for the next run) and the pool objects the last
 `policy-check` read. To remove them too, delete `demos/routing-policy/.state/` after
-`cluster-down`. With `lima`, Lima keeps
-the downloaded Ubuntu image in its own cache; `limactl prune` removes it.
+`cluster-down`. With `libvirt`, `.state/` also holds the VM's ssh key pair (`ssh/`) and
+cloud-init `user-data` and, for libvirt on this machine, the downloaded Ubuntu image
+(`images/`); deleting `.state/` removes them. A remote libvirt host keeps the image in
+`~/.cache/kinference-playground/images` on that host; delete that directory there to
+remove it. With `lima`, Lima keeps the downloaded Ubuntu image in its own cache;
+`limactl prune` removes it.
 
 ## Troubleshooting
 

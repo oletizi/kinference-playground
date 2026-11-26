@@ -16,6 +16,16 @@ kubeconfig_paths() {
   [ -n "$output" ] || { echo "no KUBECONFIG= command found in $DEMO_README" >&2; return 1; }
 }
 
+@test "the demo README states the example config's VM sizes" {
+  local example="$REPO_ROOT/demos/routing-policy/config.example.env" key value
+  for key in VM_CPUS VM_MEMORY VM_DISK; do
+    value="$(grep "^$key=" "$example" | cut -d= -f2-)"
+    [ -n "$value" ] || { echo "no $key= in $example" >&2; return 1; }
+    grep -qF "\`$key=$value\`" "$DEMO_README" ||
+      { echo "the demo README does not state \`$key=$value\`" >&2; return 1; }
+  done
+}
+
 @test "every KUBECONFIG path in the demo README is relative to the repository root" {
   local p
   for p in $(kubeconfig_paths); do
