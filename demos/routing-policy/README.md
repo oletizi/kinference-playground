@@ -73,7 +73,7 @@ of buffers and page cache, and its disk use at 2.8 GiB. You can lower or raise t
 **libvirt.** The machine that runs libvirt (this one, or the remote host) needs an
 `osinfo-db` new enough for `--os-variant ubuntu24.04`. Check it there with
 `virt-install --osinfo list | grep -w ubuntu24.04`, which prints a line naming it when it
-is known. `--osinfo` needs virt-install 4.0 or later; with an older one, use
+is known. `--osinfo list` needs virt-install 4.0 or later; with an older one, use
 `osinfo-query os | grep -w ubuntu24.04` (from libosinfo's tools) instead.
 
 **libvirt on a remote host.** Set `LIBVIRT_HOST=user@host` with key-based SSH login. The
