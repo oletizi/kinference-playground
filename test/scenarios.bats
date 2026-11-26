@@ -12,9 +12,15 @@ POOL_OBJECTS=inferencepools.kinference.buoyant.io,inferenceworkersets.kinference
 # GW and GW_PORT (the gateway's address and a free local port) come from
 # scenario_helpers' setup.
 
+# Listing 1's spec as kubectl reads policies/listing-1.yaml, as sorted compact
+# JSON: what the live policy holds when the shipped Listing 1 is applied.
+LISTING1_SPEC="$(cat "$REPO_ROOT/test/fixtures/listing-1.spec.json")"
+# Listing 1 with the queue limit edited from 2 to 5, as section 5 of the
+# README once invited.
+EDITED_SPEC="$(jq -c '.rules[0].route.exclude[0].drop.queuedPrompts.greaterThan = 5' <<<"$LISTING1_SPEC")"
+
 # demo: a scratch demo directory (config.local.env for the existing
-# provider, the real pins.env and policies, the kinfctl stub), and Listing 1
-# read from it as policy sensitive-local with spec {"rules":[{"name":"r"}]}.
+# provider, the real pins.env and policies, the kinfctl stub).
 demo() {
   DEMO="$WORK/demo"
   mkdir -p "$DEMO/.state/bin"
@@ -24,19 +30,20 @@ demo() {
   printf '#!/usr/bin/env bash\nexec "%s" "$@"\n' "$REPO_ROOT/test/stubs/kinfctl" > "$DEMO/.state/bin/kinfctl"
   chmod +x "$DEMO/.state/bin/kinfctl"
   mkdir -p "$STUB_FIXTURES/kinfctl"
-  reply kubectl "$LISTING_PARSE" '{"kind":"InferencePolicy","metadata":{"name":"sensitive-local"},"spec":{"rules":[{"name":"r"}]}}'
 }
 
-# in_effect <name> <rule-name> [generation observed]: the pool's policyRef
-# names <name>, whose spec is {"rules":[{"name":"<rule-name>"}]}, Accepted at
-# <observed> for <generation> (default 1 and 1) and referenced by the pool.
+# in_effect <name> <spec-json> [generation observed]: the pool's policyRef
+# names <name>, whose spec is <spec-json>, Accepted at <observed> for
+# <generation> (default 1 and 1) and referenced by the pool.
 in_effect() {
   reply kubectl "get $POOL_RES inference-pool -n kpg -o json" "$(jq -n --arg n "$1" \
     '{spec: {policyRef: {group: "kinference.buoyant.io", kind: "InferencePolicy", name: $n}}}')"
-  reply kubectl "get $POLICY_RES $1 -n kpg --ignore-not-found -o json" "$(jq -n --arg n "$1" --arg r "$2" \
-    --argjson g "${3:-1}" --argjson o "${4:-1}" '{metadata: {name: $n, generation: $g}, spec: {rules: [{name: $r}]},
+  reply kubectl "get $POLICY_RES $1 -n kpg --ignore-not-found -o json" "$(jq -n --arg n "$1" --argjson s "$2" \
+    --argjson g "${3:-1}" --argjson o "${4:-1}" '{metadata: {name: $n, generation: $g}, spec: $s,
       status: {referencedBy: ["inference-pool"], conditions: [{type: "Accepted", status: "True", observedGeneration: $o}]}}')"
 }
+
+RESTORE="git checkout -- demos/routing-policy/policies/listing-1.yaml"
 
 # scenario <name>: run the scenario script against the stubs, with every
 # wait cut to one read.
@@ -63,41 +70,87 @@ MISSING=policies/mistakes/missing-local-backend.yaml
 W_LINE='W   spec.rules[0].route.consider[0].models.names[0]: UnknownModel: no destination declares it'
 E_LINE='E   spec.rules[0].route.exclude[0].drop.queuedPrompts: DropTermWrongClass: pin backend.type to Local'
 
-@test "a scenario stops when another policy is in effect, naming it and just policy-apply" {
+# The pin: the scenarios' explanations are written for one policy, the
+# shipped Listing 1, identified by a spec hash in lib/scenario_run.sh.
+@test "the pinned Listing 1 spec hash is the hash of the shipped spec fixture" {
+  local pinned
+  pinned="$(bash -c "source '$REPO_ROOT/lib/common.sh'; source '$REPO_ROOT/lib/policy.sh'; source '$REPO_ROOT/lib/scenario_run.sh'; printf '%s' \"\$SCN_LISTING1_SPEC_SHA256\"")" || return 1
+  [ -n "$pinned" ] || return 1
+  assert_eq "$pinned" "$(jq -cS . "$REPO_ROOT/test/fixtures/listing-1.spec.json" | shasum -a 256 | cut -d' ' -f1)"
+}
+
+# kubectl reads YAML offline (annotate --local contacts no cluster); kubectl is
+# a prerequisite of every provider.
+@test "the shipped spec fixture is the spec of policies/listing-1.yaml as kubectl reads it" {
+  local k parsed
+  k="$(command -v kubectl)" || { echo "kubectl is needed to read policies/listing-1.yaml" >&2; return 1; }
+  parsed="$("$k" annotate --local -f "$REPO_ROOT/demos/routing-policy/policies/listing-1.yaml" -o json kinference-playground-parse- | jq -cS '.spec')" || return 1
+  assert_eq "$(jq -cS . "$REPO_ROOT/test/fixtures/listing-1.spec.json")" "$parsed"
+}
+
+@test "a scenario stops when another policy is in effect, naming it and how to restore Listing 1" {
   demo
-  in_effect some-other-policy r
+  in_effect some-other-policy '{"rules":[{"name":"r"}]}'
   scenario busy-copies
-  assert_status 1
-  assert_output_has "In effect now: some-other-policy"
-  assert_output_has "just policy-apply"
-  assert_output_has "policy sensitive-local with spec sha256"
+  assert_status 1 || return 1
+  assert_output_has "In effect now: some-other-policy" || return 1
+  assert_output_has "$RESTORE" || return 1
+  assert_output_has "just demo routing-policy policy-apply" || return 1
+  assert_output_has "Listing 1 as shipped (policy sensitive-local, spec sha256 " || return 1
   refute_log "port-forward"
 }
 
 @test "a scenario stops when Listing 1's name is in effect with a different spec" {
   demo
-  in_effect sensitive-local changed-rule
+  in_effect sensitive-local '{"rules":[{"name":"changed-rule"}]}'
   scenario cache-vs-load
-  assert_status 1
-  assert_output_has "In effect now: sensitive-local (spec sha256"
-  assert_output_has "attached=yes, adopted=yes"
-  assert_output_has "just policy-apply"
+  assert_status 1 || return 1
+  assert_output_has "In effect now: sensitive-local (spec sha256" || return 1
+  assert_output_has "attached=yes, adopted=yes" || return 1
+  assert_output_has "$RESTORE" || return 1
   refute_log "port-forward"
+}
+
+# The reader edits policies/listing-1.yaml itself and applies it: the file
+# and the policy in effect agree, but neither is the shipped Listing 1, so
+# the scenarios' explanations would not describe the policy. They refuse.
+@test "a scenario stops when an edited listing-1.yaml was applied, although file and policy agree" {
+  demo
+  reply kubectl "$LISTING_PARSE" "$(jq -n --argjson s "$EDITED_SPEC" '{kind: "InferencePolicy", metadata: {name: "sensitive-local"}, spec: $s}')"
+  in_effect sensitive-local "$EDITED_SPEC"
+  scenario busy-copies
+  assert_status 1 || return 1
+  assert_output_has "In effect now: sensitive-local (spec sha256" || return 1
+  assert_output_has "their explanations describe its rules" || return 1
+  assert_output_has "$RESTORE" || return 1
+  assert_output_lacks "[pass]" || return 1
+  refute_log "port-forward"
+}
+
+@test "a scenario runs when the shipped Listing 1 is in effect, whatever the file now holds" {
+  demo
+  reply kubectl "$LISTING_PARSE" "$(jq -n --argjson s "$EDITED_SPEC" '{kind: "InferencePolicy", metadata: {name: "sensitive-local"}, spec: $s}')"
+  in_effect sensitive-local "$LISTING1_SPEC"
+  kinfctl_says "$UNKNOWN" 1 "$W_LINE"
+  kinfctl_says "$MISSING" 1 "$E_LINE"
+  scenario broken-policy
+  assert_status 0 || return 1
+  assert_output_has "Listing 1 (sensitive-local, spec sha256 $(jq -cS . "$REPO_ROOT/test/fixtures/listing-1.spec.json" | shasum -a 256 | cut -d' ' -f1)) is in effect"
 }
 
 @test "a scenario stops when Listing 1 is attached but Kinference has not adopted this version" {
   demo
-  in_effect sensitive-local r 2 1
+  in_effect sensitive-local "$LISTING1_SPEC" 2 1
   scenario broken-policy
-  assert_status 1
-  assert_output_has "adopted=no"
-  assert_output_has "just policy-apply"
+  assert_status 1 || return 1
+  assert_output_has "adopted=no" || return 1
+  assert_output_has "just demo routing-policy policy-apply" || return 1
   refute_log "^kinfctl"
 }
 
 @test "broken-policy: both mistakes flagged with kinfctl's own lines: pass, printed verbatim, exit 0" {
   demo
-  in_effect sensitive-local r
+  in_effect sensitive-local "$LISTING1_SPEC"
   kinfctl_says "$UNKNOWN" 1 "$W_LINE"
   kinfctl_says "$MISSING" 1 "$E_LINE"
   scenario broken-policy
@@ -112,7 +165,7 @@ E_LINE='E   spec.rules[0].route.exclude[0].drop.queuedPrompts: DropTermWrongClas
 
 @test "broken-policy: kinfctl accepting a mistake fails the check and the scenario exits 1" {
   demo
-  in_effect sensitive-local r
+  in_effect sensitive-local "$LISTING1_SPEC"
   kinfctl_says "$UNKNOWN" 1 "$W_LINE"
   kinfctl_says "$MISSING" 0 "$MISSING: kpg/missing-local-backend: ok"
   reply kubectl "annotate --local -f $MISSING -o json kinference-playground-parse-" \
@@ -127,7 +180,7 @@ E_LINE='E   spec.rules[0].route.exclude[0].drop.queuedPrompts: DropTermWrongClas
 
 @test "broken-policy: a file kinfctl could not check, or findings with no E/W line, is inconclusive, never a pass" {
   demo
-  in_effect sensitive-local r
+  in_effect sensitive-local "$LISTING1_SPEC"
   kinfctl_says "$UNKNOWN" 2 "Error: unknown flag"
   kinfctl_says "$MISSING" 1 "something went wrong"
   scenario broken-policy
@@ -156,7 +209,7 @@ kinference_worker_queued_prompts_mean30s{model=\"sim-model\",worker=\"$IP_B:8000
 
 @test "busy-copies: with no evidence of step 1's copy, step 2 is not run and is inconclusive; the scenario exits 1" {
   demo
-  in_effect sensitive-local r
+  in_effect sensitive-local "$LISTING1_SPEC"
   idle_cluster none
   scenario busy-copies
   assert_status 1
@@ -167,7 +220,7 @@ kinference_worker_queued_prompts_mean30s{model=\"sim-model\",worker=\"$IP_B:8000
 
 @test "busy-copies: step 2 loads the copy step 1 used; queue signals that never settle make steps 2 and 3 inconclusive" {
   demo
-  in_effect sensitive-local r
+  in_effect sensitive-local "$LISTING1_SPEC"
   idle_cluster "$POD_B"
   printf 'HTTP/1.1 200 OK\r\n\r\n' > "$(curl_key POST "$GW").5.headers"
   scenario busy-copies
@@ -289,7 +342,7 @@ inconclusive: no evidence of the serving copy (the no-cache control (step 3) wen
 
 @test "broken-policy: says flagged and prints kinfctl's own error and warning counts" {
   demo
-  in_effect sensitive-local r
+  in_effect sensitive-local "$LISTING1_SPEC"
   kinfctl_says "$UNKNOWN" 1 "$W_LINE
 1 policy checked, 1 with findings: 0 error(s), 1 warning(s)"
   kinfctl_says "$MISSING" 1 "$E_LINE"
@@ -320,7 +373,7 @@ kinference_worker_queued_prompts_mean30s{model=\"sim-model\",worker=\"$IP_B:8000
 
 @test "cache-vs-load: an unverified warm makes the finding inconclusive; only step 4 is a required check" {
   demo
-  in_effect sensitive-local r
+  in_effect sensitive-local "$LISTING1_SPEC"
   cache_cluster
   scenario cache-vs-load
   assert_status 1

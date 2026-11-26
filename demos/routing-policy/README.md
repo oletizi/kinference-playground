@@ -173,11 +173,25 @@ elsewhere. Requests no rule matches are served locally too.
 just demo routing-policy listing       # the policy's rules, as the article prints them
 ```
 
-Open the file and try a change: the queue limit, the tenant, `onEmpty`. Then check and
-apply it (the next two sections). The scenarios in section 8 are written for Listing 1
-as shipped: they refuse to run unless Listing 1's current file is the policy in effect,
-and their explanations describe its rules. Edit a copy to experiment, or restore the
-file and run `policy-apply` before running the scenarios.
+To experiment, copy the file and change the copy: the queue limit, the tenant,
+`onEmpty`. Then check and apply the copy (the next two sections), for example:
+
+```bash
+cp demos/routing-policy/policies/listing-1.yaml demos/routing-policy/policies/my-policy.yaml
+just demo routing-policy policy-check policies/my-policy.yaml
+```
+
+Leave
+`policies/listing-1.yaml` as shipped.
+
+The scenarios in section 8 are written for Listing 1 as shipped, and their explanations
+describe its rules. They check the policy in effect against Listing 1's shipped spec
+(a fixed hash, not whatever the file holds now) and refuse to run against any other
+policy, an edited `listing-1.yaml` included: they name the policy in effect and stop
+without sending anything. To run them after experimenting, restore Listing 1 from the
+top of the playground with
+`git checkout -- demos/routing-policy/policies/listing-1.yaml` (needed only if you edited
+it) and `just demo routing-policy policy-apply`.
 
 ## 6. Check the policy
 
@@ -514,11 +528,13 @@ remove it. With `lima`, Lima keeps the downloaded Ubuntu image in its own cache;
 - **`uninstall` refuses.** It found objects it did not record in a recorded namespace, or
   custom resources it could not tie to its record. It deleted nothing and kept the
   record. Remove or move the listed objects, then run it again.
-- **A scenario stops with "the scenarios need Listing 1 in effect".** The message says
-  what is in effect now. Run `status`, then `policy-apply` with the default file.
+- **A scenario stops with "the scenarios run only while Listing 1 as shipped ... is
+  attached".** The message names the policy in effect now. Restore Listing 1 with
+  `git checkout -- demos/routing-policy/policies/listing-1.yaml` if you edited it, then
+  run `policy-apply` with the default file.
 
 ## Running the tests
 
 ```bash
-just test    # needs bats, jq and python3
+just test    # needs bats, jq, kubectl and python3
 ```

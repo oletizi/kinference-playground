@@ -1,0 +1,1 @@
+{"rules":[{"matches":[{"tenant":"research"}],"name":"sensitive-workloads-stay-local","route":{"consider":[{"backends":{"type":"Local"},"models":{"fromRequest":true}}],"exclude":[{"drop":{"backend":{"type":"Local"},"queuedPrompts":{"greaterThan":2}},"name":"avoid-busy-replicas"}],"onEmpty":"Reject","select":[{"minimize":"PredictedTTFT","type":"Local"}]}}],"unmatched":"ServeLocal"}

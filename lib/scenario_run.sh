@@ -9,10 +9,10 @@
 #   scn_header <scenario> <ctx>  print the report header and stop unless
 #                                Listing 1 is in effect (scn_require_listing1)
 #   scn_require_listing1 <ctx>   print the policy in effect; die unless it is
-#                                Listing 1's name and spec hash (from
-#                                policies/listing-1.yaml, read from the
-#                                current directory, the demo's), attached to
-#                                the pool and adopted by Kinference
+#                                the shipped Listing 1 (the pinned name and
+#                                spec hash below, not whatever the file now
+#                                holds), attached to the pool and adopted by
+#                                Kinference
 #   scn_preconds <state>...      settled when every state is settled (a queue
 #                                or idle wait) or verified (a warm or reset);
 #                                anything else: changed. The one place a
@@ -70,7 +70,15 @@
 #                                passed. Findings never change the result.
 
 SCN_NAMES=(busy-copies cache-vs-load broken-policy)
-SCN_LISTING_FILE=policies/listing-1.yaml
+# Listing 1 as shipped: its name and the sha256 of its spec, hashed as
+# policy_in_effect hashes the live object (the spec as sorted compact JSON).
+# The scenarios' explanations describe this policy's rules (the queue limit
+# of 2, the research tenant, onEmpty: Reject), so they run only while it is
+# in effect, never against an edited copy, even one saved over
+# policies/listing-1.yaml. test/scenarios.bats checks this hash against
+# that file.
+SCN_LISTING1_NAME=sensitive-local
+SCN_LISTING1_SPEC_SHA256=12afb7204702e729ce27b1aadefc8878e0f0dac553ca3adfb19f3040a0d789a4
 # The rule a research request is refused by when every copy is excluded.
 # shellcheck disable=SC2034 # used by the scenario scripts
 SCN_RESEARCH_RULE=sensitive-workloads-stay-local
@@ -90,17 +98,6 @@ scn_check_name() {
   die "unknown scenario '${1:-}'; the scenarios are: ${SCN_NAMES[*]} (just run <scenario>)"
 }
 
-# _scn_listing_expect: "<name> <spec-sha256>" of Listing 1, hashed as
-# policy_in_effect hashes the live object (its spec as sorted compact JSON).
-_scn_listing_expect() {
-  local json name sha
-  json="$(kubectl annotate --local -f "$SCN_LISTING_FILE" -o json kinference-playground-parse-)" ||
-    die "kubectl cannot read $SCN_LISTING_FILE (Listing 1) in $PWD"
-  name="$(jq -er '.metadata.name | strings' <<<"$json")" || die "$SCN_LISTING_FILE has no metadata.name"
-  sha="$(jq -cS '.spec' <<<"$json" | _policy_sha256)" || die "cannot hash the spec of $SCN_LISTING_FILE"
-  printf '%s %s\n' "$name" "$sha"
-}
-
 # _scn_field <key> <key=value lines>: the value of <key>, or "unknown".
 _scn_field() {
   local v
@@ -109,10 +106,8 @@ _scn_field() {
 }
 
 scn_require_listing1() {
-  local ctx="${1:-}" want wname wsha pie name sha att adp
+  local ctx="${1:-}" wname="$SCN_LISTING1_NAME" wsha="$SCN_LISTING1_SPEC_SHA256" pie name sha att adp
   [ -n "$ctx" ] || die "usage: scn_require_listing1 <kube-context>"
-  want="$(_scn_listing_expect)" || exit 1
-  read -r wname wsha <<<"$want"
   pie="$(policy_in_effect "$ctx")" || exit 1
   name="$(_scn_field name "$pie")"; sha="$(_scn_field spec_sha256 "$pie")"
   att="$(_scn_field attached "$pie")"; adp="$(_scn_field adopted "$pie")"
@@ -121,7 +116,7 @@ scn_require_listing1() {
     printf 'Listing 1 (%s, spec sha256 %s) is in effect: attached to pool %s and adopted by Kinference\n' "$wname" "$wsha" "$POLICY_POOL"
     return 0
   fi
-  die "the scenarios need Listing 1 in effect: policy $wname with spec sha256 $wsha, attached to pool $POLICY_POOL and adopted by Kinference. In effect now: $name (spec sha256 $sha, attached=$att, adopted=$adp). Run: just policy-apply (from the top of the playground: just demo routing-policy policy-apply)"
+  die "the scenarios run only while Listing 1 as shipped (policy $wname, spec sha256 $wsha) is attached to pool $POLICY_POOL and adopted by Kinference: their explanations describe its rules, so they do not run against an edited or different policy. In effect now: $name (spec sha256 $sha, attached=$att, adopted=$adp). To restore Listing 1, from the top of the playground run: git checkout -- demos/routing-policy/policies/listing-1.yaml, then: just demo routing-policy policy-apply"
 }
 
 scn_header() {
