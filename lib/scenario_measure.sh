@@ -18,12 +18,12 @@
 #   copies_membership         one JSON line: each copy's pods (name, uid,
 #                             restarts, ip), to compare before and after
 #
-# Busy (Task 1's BUSY_METHOD): the copies run --max-num-seqs=1, so with n
+# Busy: the copies run --max-num-seqs=1, so with n
 # held-open, non-streamed requests of SCN_BUSY_PROMPT_WORDS words and
 # max_tokens SCN_BUSY_MAX_TOKENS, one runs and the rest wait. They go to the
 # copy's Service, not through the gateway, so Kinference does not route them.
 #
-# Queue signal (QUEUE_SIGNAL): Kinference's
+# Queue signal: Kinference's
 # kinference_worker_queued_prompts_mean30s{model="<MODEL_NAME>",worker="<pod-ip>:8000"}
 # on its admin port's /metrics. "above" means greater than the threshold
 # (Listing 1 drops a copy with more than 2), "below" at or below it. Busy
@@ -34,14 +34,14 @@
 # wait_queue_settled before it, queue_still after it; anything but settled
 # for both makes the step inconclusive (check_result in lib/findings.sh).
 #
-# Warm (WARM_METHOD): one direct, non-streamed request with the prompt to the
+# Warm: one direct, non-streamed request with the prompt to the
 # copy's Service, max_tokens SCN_WARM_MAX_TOKENS. Verified when, after the
 # index refresh, Kinference's kinference_index_blocks is at least
 # floor(prompt_tokens / SCN_BLOCK_SIZE) with kinference_index_workers 1, and
 # the copy's vllm:prefix_cache_queries_total rose by prompt_tokens. Run
 # reset_caches first: the check expects only this copy in the index.
 #
-# Reset (CACHE_RESET_METHOD): POST /sleep then POST /wake_up on each copy (no
+# Reset: POST /sleep then POST /wake_up on each copy (no
 # restart, so pool membership is unchanged). Verified when each copy's
 # GET /is_sleeping reads {"is_sleeping":false} and, after the index refresh,
 # kinference_index_blocks is 0.

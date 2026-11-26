@@ -16,8 +16,7 @@
 #
 #   provider_saw <request-id> <since>
 #       absent | present | uncovered: whether the provider stand-in received
-#       the request, from its --log-http log (Task 1's ATTRIBUTION_SOURCE for
-#       the provider). <since> is a UTC time YYYY-MM-DDTHH:MM:SSZ taken
+#       the request, from its --log-http log. <since> is a UTC time YYYY-MM-DDTHH:MM:SSZ taken
 #       before the probe was sent. The check:
 #         1. the stand-in has exactly one pod, running since before <since>
 #            (a restart would lose the probe's log lines);

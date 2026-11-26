@@ -38,7 +38,7 @@
 # caller's trap stays as the caller wrote it. Every other function only reads
 # the ports gw_open opened and can run inside $(...).
 #
-# Attribution (Task 1's ATTRIBUTION_SOURCE): which destination served a
+# Attribution: which destination served a
 # request comes only from that request's response. A 200 names its pod in
 # x-inference-pod (the simulator sets it from POD_NAME; the gateway passes it
 # through), mapped by pod name prefix and, when the response names it,
@@ -51,16 +51,19 @@ _SCN_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/ownership.sh
 source "$_SCN_LIB/ownership.sh"
 
-# ---- Numbers, in one place: Task 1's recorded values. Tests shorten the
+# ---- Numbers, in one place: values measured while building the playground,
+# against the pinned simulator and Kinference. Tests shorten the
 # waits through the environment; scenarios use these as they are.
 # Listing 1's avoid-busy-replicas drops a copy with more than this many
-# queued prompts.
+# queued prompts. It matches the shipped Listing 1 only; the scenarios refuse
+# any other policy (SCN_LISTING1_SPEC_SHA256 in lib/scenario_run.sh).
 : "${SCN_QUEUE_THRESHOLD:=2}"
-# QUEUE_SIGNAL: settled = two reads this many seconds apart on the same side.
+# The queue signal is settled when two reads this many seconds apart are on
+# the same side of the threshold.
 : "${SCN_SETTLE_SECONDS:=4}"
 # Pause between read pairs while waiting.
 : "${SCN_POLL_SECONDS:=2}"
-# BUSY_METHOD: held-open requests per copy, each a prompt of this many words
+# Making a copy busy: held-open requests per copy, each a prompt of this many words
 # answered with this many tokens (about 30 s of simulated decoding each).
 : "${SCN_BUSY_REQUESTS:=6}"
 : "${SCN_BUSY_PROMPT_WORDS:=300}"
@@ -70,7 +73,7 @@ source "$_SCN_LIB/ownership.sh"
 # Waits for the queue signal (wait_queue_settled): to settle above the
 # threshold, to settle at or below it, and to drain below it after the load
 # stops (stopping clients does not cancel queued work; draining took about
-# 105 s in Task 1).
+# 105 s when measured while building the playground).
 : "${SCN_BUSY_SETTLE_TIMEOUT:=180}"
 : "${SCN_BELOW_SETTLE_TIMEOUT:=180}"
 : "${SCN_DRAIN_TIMEOUT:=600}"
@@ -80,7 +83,7 @@ source "$_SCN_LIB/ownership.sh"
 # provider_saw: the pause after the marker request before reading the
 # provider stand-in's log.
 : "${SCN_PROVIDER_LOG_SECONDS:=2}"
-# WARM_METHOD and CACHE_RESET_METHOD: the simulators' KV block size, the
+# Warming a copy and resetting its cache: the simulators' KV block size, the
 # warm request's max_tokens, and the wait for Kinference's index gauges
 # (refreshed at most every 10 s).
 : "${SCN_BLOCK_SIZE:=16}"

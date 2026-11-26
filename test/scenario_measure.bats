@@ -1,7 +1,7 @@
 load scenario_helpers
 
-# The queue signal, warm and cache reset, each read from the metrics Task 1
-# recorded. Every assertion stands on its own line and uses a failing helper.
+# The queue signal, warm and cache reset, each read from metrics in the shape
+# the pinned simulator and Kinference report. Every assertion stands on its own line and uses a failing helper.
 
 RUNNER="trap scn_cleanup EXIT; gw_open ctx-a"
 
