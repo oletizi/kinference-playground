@@ -1,0 +1,26 @@
+# build output
+dist/
+# generated types
+.astro/
+
+# sync-docs output: generated from demos/routing-policy/ (README.md,
+# PRODUCTION-NOTES.md, pins.env, policies/listing-1.yaml) and the templates in
+# src/templates/ by scripts/sync-docs.mjs (prebuild/predev hook), so they are
+# build artifacts, not source. overview.md in the same dir stays tracked.
+src/content/docs/demos/*/walkthrough.md
+src/content/docs/demos/*/production-notes.md
+src/content/docs/demos/*/concepts.md
+src/content/docs/demos/*/reference.md
+
+# dependencies
+node_modules/
+
+# logs
+npm-debug.log*
+
+# environment variables
+.env
+.env.production
+
+# macOS-specific files
+.DS_Store
