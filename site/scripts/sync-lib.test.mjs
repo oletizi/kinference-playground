@@ -33,8 +33,8 @@ test('rewrites a sibling-doc link with its anchor', () => {
 });
 
 test('rewrites a repo file link to GitHub', () => {
-	const out = transformDoc('# T\n\n[l](policies/listing-1.yaml)\n', opts);
-	assert.ok(out.includes(`[l](${GH}/demos/routing-policy/policies/listing-1.yaml)`), out);
+	const out = transformDoc('# T\n\n[l](policies/example-policy.yaml)\n', opts);
+	assert.ok(out.includes(`[l](${GH}/demos/routing-policy/policies/example-policy.yaml)`), out);
 });
 
 test('resolves a parent-relative link', () => {
@@ -132,11 +132,11 @@ test('fillTemplate throws without the marker', () => {
 	assert.throws(() => fillTemplate('no marker here', '<!-- pins -->', 'x'), /<!-- pins -->/);
 });
 
-test('fills the listing marker verbatim', () => {
-	const listing = readFileSync(join(demoDir, 'policies', 'listing-1.yaml'), 'utf8');
-	const out = fillTemplate('before\n\n<!-- listing-1 -->\n\nafter\n', '<!-- listing-1 -->', '```yaml\n' + listing + '```');
+test('fills the example-policy marker verbatim', () => {
+	const listing = readFileSync(join(demoDir, 'policies', 'example-policy.yaml'), 'utf8');
+	const out = fillTemplate('before\n\n<!-- example-policy -->\n\nafter\n', '<!-- example-policy -->', '```yaml\n' + listing + '```');
 	assert.ok(out.includes(listing), out);
-	assert.ok(!out.includes('<!-- listing-1 -->'));
+	assert.ok(!out.includes('<!-- example-policy -->'));
 });
 
 test('fencedYaml closes the fence when the file has no trailing newline', () => {

@@ -4,7 +4,7 @@ dist/
 .astro/
 
 # sync-docs output: generated from demos/routing-policy/ (README.md,
-# PRODUCTION-NOTES.md, pins.env, policies/listing-1.yaml) and the templates in
+# PRODUCTION-NOTES.md, pins.env, policies/example-policy.yaml) and the templates in
 # src/templates/ by scripts/sync-docs.mjs (prebuild/predev hook), so they are
 # build artifacts, not source. overview.md in the same dir stays tracked.
 src/content/docs/demos/*/walkthrough.md

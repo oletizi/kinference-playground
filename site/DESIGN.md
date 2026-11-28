@@ -4,7 +4,7 @@ How the kinference-playground docs site looks, and why. Read this before you cha
 
 ## Brief
 
-- **Subject:** Kinference deciding where an inference request goes under a routing policy. The demo runs two simulated model copies and a provider stand-in, and Listing 1's rule works in stages: `consider` the local copies, `exclude` the busy ones (`avoid-busy-replicas`), `select` by `PredictedTTFT`, and `Reject` when nothing is left.
+- **Subject:** Kinference deciding where an inference request goes under a routing policy. The demo runs two simulated model copies and a provider stand-in, and the example policy's rule works in stages: `consider` the local copies, `exclude` the busy ones (`avoid-busy-replicas`), `select` by `PredictedTTFT`, and `Reject` when nothing is left.
 - **Audience:** platform engineers evaluating Kinference. They read long technical pages and type the commands.
 - **Primary job:** get the reader into the walkthrough with a correct picture of what the policy does.
 
@@ -110,12 +110,15 @@ Screenshots of the landing page, Concepts, Walkthrough, Reference and Production
 Full-page screenshots of Overview, Concepts and Reference at 360px and 1280px, in light and dark. A check on every page: no page scrolls sideways at 360px, and no code block scrolls.
 
 - **Bold inline code read as "matches :".** The code's padding sat between the term and its colon. Fixed: list items that lead with a policy field use plain code, and only prose terms are bold.
-- **Long lines in Listing 1 and the walkthrough's commands ran off the code panel.** This happened even on desktop: 11 blocks on the walkthrough. Fixed: code blocks wrap and keep their indent, and the copy button still copies the original lines. On phones, one wrapped comment line sits a couple of pixels past the panel's edge, which isn't visible.
+- **Long lines in the example policy and the walkthrough's commands ran off the code panel.** This happened even on desktop: 11 blocks on the walkthrough. Fixed: code blocks wrap and keep their indent, and the copy button still copies the original lines. On phones, one wrapped comment line sits a couple of pixels past the panel's edge, which isn't visible.
 - **A stale build hid the wrap setting.** Astro kept the old rendered Markdown in `.astro/`. Fixed: `just site-build` clears `.astro/` and `dist/` first.
 - **Copy check:**
-  - Every claim on Overview, Concepts and Reference traces to the demo README, PRODUCTION-NOTES, Listing 1, the demo Justfile or `config.example.env`.
-  - The `listing` command is described as printing `spec.rules`, the part Listing 1 shows. The source names the article; the site doesn't.
+  - Every claim on Overview, Concepts and Reference traces to the demo README, PRODUCTION-NOTES, the example policy, the demo Justfile or `config.example.env`.
+  - The `listing` command is described as printing the policy's routing rules, its `spec.rules`.
 ### Pass 3: final-review copy fix
 
 - **The landing lede and site description said "A k3s cluster".** That is wrong for the `existing` provider, which takes any cluster. Fixed: "A Kubernetes cluster, on a VM on your machine or one you already have". A test in `copy-rules.test.mjs` now fails on "k3s cluster" in the site copy. Re-checked at 360px and 1280px, in light and dark, with no overflow.
-- **Not fixed here: the Walkthrough is the README's own wording.** It says "PRODUCTION-NOTES.md lists…" and "this README calls it Listing 1". The README is the source of truth for the walkthrough, so changing that wording is a README change for a separate decision, not a site change.
+### Pass 4: the example policy's name
+
+- **"Listing 1" is the blog post's label, not the playground's.** Outside the post it means nothing. The site, the README, the scenario output and the file now say "the example policy", in `policies/example-policy.yaml`. `test/no_blog_label.bats` fails if the label comes back. Re-checked every page at 360px and 1280px, in light and dark: no overflow, and no page shows "Listing 1".
+- **Not fixed here: the Walkthrough is the README's own wording.** It says "PRODUCTION-NOTES.md lists…". The README is the source of truth for the walkthrough, so changing that wording is a README change for a separate decision, not a site change.

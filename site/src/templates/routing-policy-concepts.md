@@ -8,11 +8,12 @@ which model server serves each one. An `InferencePolicy` holds that decision: it
 match requests, and a matched rule's route works through a fixed set of stages until one
 model server is left, or none is.
 
-## Listing 1
+## The example policy
 
-The example policy is `policies/listing-1.yaml`. The walkthrough calls it Listing 1.
+This is the whole file, `policies/example-policy.yaml`. Its routing rules are under
+`spec.rules`, which `just demo routing-policy listing` prints on their own.
 
-<!-- listing-1 -->
+<!-- example-policy -->
 
 ## The rule, stage by stage
 
@@ -38,7 +39,7 @@ through these stages in order:
   simulator that echoes prompts and needs no GPU. Every latency, queue length and cache
   signal comes from the simulator.
 - **A provider stand-in,** in its own namespace. It is also a simulator, standing in for
-  an external model provider. Listing 1 never sends a research request there, and the
+  an external model provider. The example policy never sends a research request there, and the
   scenarios check that it receives nothing.
 - **Kinference and its gateway.** The scenarios reach the gateway through a port-forward.
 

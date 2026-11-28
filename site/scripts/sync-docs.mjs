@@ -5,7 +5,7 @@
  *   README.md           -> walkthrough.md
  *   PRODUCTION-NOTES.md -> production-notes.md
  *   pins.env            -> the version table in reference.md (from a template)
- *   policies/listing-1.yaml -> the listing in concepts.md (from a template)
+ *   policies/example-policy.yaml -> the policy in concepts.md (from a template)
  * Generated pages are git-ignored. Runs as the predev/prebuild npm hooks.
  * SYNC_DEMO_DIR overrides the demo directory (used by the tests).
  */
@@ -50,8 +50,8 @@ const TEMPLATES = [
 	{
 		template: 'routing-policy-concepts.md',
 		dest: 'concepts.md',
-		marker: '<!-- listing-1 -->',
-		content: () => fencedYaml(read(join(demoDir, 'policies', 'listing-1.yaml'))),
+		marker: '<!-- example-policy -->',
+		content: () => fencedYaml(read(join(demoDir, 'policies', 'example-policy.yaml'))),
 	},
 ];
 

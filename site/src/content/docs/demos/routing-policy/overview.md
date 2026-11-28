@@ -21,8 +21,8 @@ left. This demo gives you one working policy to read, edit, check and exercise.
 
 ## What you'll see
 
-You run one policy, Listing 1 (`policies/listing-1.yaml`), on a cluster with two
-simulated copies of a model and a stand-in for an external model provider:
+You run one policy, the example policy (`policies/example-policy.yaml`), on a cluster
+with two simulated copies of a model and a stand-in for an external model provider:
 
 - Requests from the `research` tenant stay on the local copies. The provider stand-in is
   never considered.
@@ -47,7 +47,7 @@ of the policy explains it.
 
 ## Where to go next
 
-1. [Concepts](/demos/routing-policy/concepts/): how Listing 1 decides where a request
+1. [Concepts](/demos/routing-policy/concepts/): how the example policy decides where a request
    goes, stage by stage.
 2. [Walkthrough](/demos/routing-policy/walkthrough/): every command, from creating the
    cluster to cleaning up, with sample reports.

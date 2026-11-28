@@ -22,7 +22,7 @@ Each demo's long docs have one source of truth: the files under `demos/<demo>/`.
 | --- | --- |
 | Walkthrough | `demos/routing-policy/README.md` |
 | Production notes | `demos/routing-policy/PRODUCTION-NOTES.md` |
-| Concepts | `src/templates/routing-policy-concepts.md`, with Listing 1 filled in from `demos/routing-policy/policies/listing-1.yaml` |
+| Concepts | `src/templates/routing-policy-concepts.md`, with the example policy filled in from `demos/routing-policy/policies/example-policy.yaml` |
 | Reference | `src/templates/routing-policy-reference.md`, with the version table filled in from `demos/routing-policy/pins.env` |
 
 Relative links in the demo docs become site pages where one exists, and GitHub URLs otherwise. A missing source file fails the build with its path.

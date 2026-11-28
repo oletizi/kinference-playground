@@ -14,11 +14,11 @@ are listed in the order a run uses them.
 | `prereqs` | Checks the tools for your provider and installs `kinfctl` to `.state/bin`. |
 | `cluster-up` | Creates (or reuses) the cluster for your provider. For a VM, the kubeconfig goes in `.state/kubeconfig`. |
 | `install` | Installs Gateway API, the gateway, Kinference, the simulators and the provider stand-in, and waits until they're ready. |
-| `policy-check` | Checks a policy file with `kinfctl`, alone and then against the installed pool, and prints `kinfctl`'s own output. Defaults to `policies/listing-1.yaml`. |
-| `policy-apply` | Checks a policy file against the pool, applies it, attaches it to the pool and waits until it's in effect. Defaults to `policies/listing-1.yaml`. |
+| `policy-check` | Checks a policy file with `kinfctl`, alone and then against the installed pool, and prints `kinfctl`'s own output. Defaults to `policies/example-policy.yaml`. |
+| `policy-apply` | Checks a policy file against the pool, applies it, attaches it to the pool and waits until it's in effect. Defaults to `policies/example-policy.yaml`. |
 | `status` | Shows the provider and context, what the playground installed, readiness, and the policy in effect. Changes nothing. |
 | `run` | Runs one scenario (`busy-copies`, `cache-vs-load` or `broken-policy`) and prints its report. |
-| `listing` | Prints a policy file's `spec.rules`, the part of the file Listing 1 shows. Defaults to `policies/listing-1.yaml`. |
+| `listing` | Prints a policy file's routing rules, its `spec.rules`. Defaults to `policies/example-policy.yaml`. |
 | `uninstall` | Deletes everything `install` and `policy-apply` recorded, and nothing else. |
 | `cluster-down` | Deletes the playground VM. With `existing`, it deletes nothing. |
 

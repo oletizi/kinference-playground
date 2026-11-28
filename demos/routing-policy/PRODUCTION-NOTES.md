@@ -36,7 +36,7 @@ documentation. This page describes only where this playground departs from one.
 - **Instead.** An external provider is reached over the internet with TLS and an
   API credential held in a Kubernetes Secret (or a secret manager) that only the
   platform team can read. You also decide what may be sent off-cluster, which is what a
-  policy like Listing 1 (the example policy, `policies/listing-1.yaml`) is for.
+  policy like the example policy (`policies/example-policy.yaml`) is for.
 
 ## The `x-tenant` header is not authentication
 

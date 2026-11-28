@@ -54,9 +54,9 @@ source "$_SCN_LIB/ownership.sh"
 # ---- Numbers, in one place: values measured while building the playground,
 # against the pinned simulator and Kinference. Tests shorten the
 # waits through the environment; scenarios use these as they are.
-# Listing 1's avoid-busy-replicas drops a copy with more than this many
-# queued prompts. It matches the shipped Listing 1 only; the scenarios refuse
-# any other policy (SCN_LISTING1_SPEC_SHA256 in lib/scenario_run.sh).
+# The example policy's avoid-busy-replicas drops a copy with more than this many
+# queued prompts. It matches the shipped example policy only; the scenarios refuse
+# any other policy (SCN_EXAMPLE_SPEC_SHA256 in lib/scenario_run.sh).
 : "${SCN_QUEUE_THRESHOLD:=2}"
 # The queue signal is settled when two reads this many seconds apart are on
 # the same side of the threshold.

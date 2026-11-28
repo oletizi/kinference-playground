@@ -7,7 +7,7 @@ load ownership_helpers
 POLICY_RES=inferencepolicies.kinference.buoyant.io
 POOL_RES=inferencepools.kinference.buoyant.io
 IWS_RES=inferenceworkersets.kinference.buoyant.io
-LISTING=policies/listing-1.yaml
+LISTING=policies/example-policy.yaml
 PARSE_KEY="annotate --local -f $LISTING -o json kinference-playground-parse-"
 
 setup_policy() {

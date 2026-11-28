@@ -1,5 +1,5 @@
-# The example policy (the article's Listing 1 is this file's spec.rules,
-# printed by scripts/print-listing.sh).
+# The example policy. `just demo routing-policy listing` prints its
+# spec.rules (scripts/print-listing.sh).
 #
 # Requests from the research tenant (the x-tenant header) are served only by
 # the local simulator copies: the provider stand-in is never considered. A

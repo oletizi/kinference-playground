@@ -3,7 +3,7 @@
  * DemoRoutes: the landing signature, then the list of demos.
  *
  * The signature is the decision trace of one real request: busy-copies step 2
- * in the routing-policy walkthrough, drawn in Listing 1's own stage names.
+ * in the routing-policy walkthrough, drawn in the example policy's own stage names.
  * Amber marks the path the request took and nothing else (see DESIGN.md).
  * Demos are rows; a new demo is one more entry in `demos`.
  */
@@ -52,7 +52,7 @@ const demos: Demo[] = [
 	{
 		title: 'Routing policy',
 		blurb:
-			'Listing 1 keeps the research tenant on local model copies, skips a busy copy, and refuses the request when no copy is left.',
+			'The example policy keeps the research tenant on local model copies, skips a busy copy, and refuses the request when no copy is left.',
 		links: [
 			{ label: 'Overview', href: '/demos/routing-policy/overview/' },
 			{ label: 'Walkthrough', href: '/demos/routing-policy/walkthrough/' },

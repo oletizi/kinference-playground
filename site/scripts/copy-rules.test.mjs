@@ -25,7 +25,7 @@ function markdownFiles(dir) {
 function body(path) {
 	return readFileSync(path, 'utf8')
 		.replace(/^---\n[\s\S]*?\n---\n/, '')
-		.replace(/<!-- (pins|listing-1) -->/g, '')
+		.replace(/<!-- (pins|example-policy) -->/g, '')
 		.trim();
 }
 

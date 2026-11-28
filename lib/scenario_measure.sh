@@ -26,7 +26,7 @@
 # Queue signal: Kinference's
 # kinference_worker_queued_prompts_mean30s{model="<MODEL_NAME>",worker="<pod-ip>:8000"}
 # on its admin port's /metrics. "above" means greater than the threshold
-# (Listing 1 drops a copy with more than 2), "below" at or below it. Busy
+# (the example policy drops a copy with more than 2), "below" at or below it. Busy
 # means observed busy: a state counts once two reads SCN_SETTLE_SECONDS apart
 # are on the same side. wait_queue_settled reads pairs until one settles on
 # the wanted side (settled); when the time is up it reports changed if some

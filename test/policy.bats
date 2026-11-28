@@ -9,11 +9,11 @@ setup() {
 }
 
 
-@test "print-listing prints the listing's spec.rules exactly as the article fixture" {
-  run "$REPO_ROOT/scripts/print-listing.sh" "$REPO_ROOT/demos/routing-policy/policies/listing-1.yaml"
+@test "print-listing prints the listing's spec.rules exactly as the rules fixture" {
+  run "$REPO_ROOT/scripts/print-listing.sh" "$REPO_ROOT/demos/routing-policy/policies/example-policy.yaml"
   assert_status 0
   printf '%s\n' "$output" > "$WORK/printed.txt"
-  cmp "$WORK/printed.txt" "$REPO_ROOT/test/fixtures/listing-1.txt"
+  cmp "$WORK/printed.txt" "$REPO_ROOT/test/fixtures/example-policy-rules.txt"
 }
 
 @test "print-listing fails on a file with no spec.rules block" {
