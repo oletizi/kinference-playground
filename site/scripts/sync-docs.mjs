@@ -12,7 +12,7 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { transformDoc, parsePins, pinsTable, fillTemplate } from './sync-lib.mjs';
+import { transformDoc, parsePins, pinsTable, fillTemplate, fencedYaml } from './sync-lib.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const siteRoot = join(here, '..');
@@ -51,7 +51,7 @@ const TEMPLATES = [
 		template: 'routing-policy-concepts.md',
 		dest: 'concepts.md',
 		marker: '<!-- listing-1 -->',
-		content: () => '```yaml\n' + read(join(demoDir, 'policies', 'listing-1.yaml')) + '```',
+		content: () => fencedYaml(read(join(demoDir, 'policies', 'listing-1.yaml'))),
 	},
 ];
 

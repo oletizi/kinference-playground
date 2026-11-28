@@ -38,6 +38,17 @@ test('no forbidden phrases', () => {
 	}
 });
 
+// k3s is only what the lima and libvirt VMs run; `existing` takes any cluster.
+test('site copy does not say the demo needs a k3s cluster', () => {
+	const config = readFileSync(join(siteRoot, 'astro.config.mjs'), 'utf8');
+	for (const [where, text] of [
+		['astro.config.mjs', config],
+		['index.mdx', readFileSync(join(docsDir, 'index.mdx'), 'utf8')],
+	]) {
+		assert.ok(!/k3s cluster/i.test(text), `${where} says "k3s cluster"`);
+	}
+});
+
 test('every hand-written page exists', () => {
 	const pages = [
 		join(docsDir, 'demos', 'routing-policy', 'overview.md'),

@@ -115,4 +115,7 @@ Full-page screenshots of Overview, Concepts and Reference at 360px and 1280px, i
 - **Copy check:**
   - Every claim on Overview, Concepts and Reference traces to the demo README, PRODUCTION-NOTES, Listing 1, the demo Justfile or `config.example.env`.
   - The `listing` command is described as printing `spec.rules`, the part Listing 1 shows. The source names the article; the site doesn't.
+### Pass 3: final-review copy fix
+
+- **The landing lede and site description said "A k3s cluster".** That is wrong for the `existing` provider, which takes any cluster. Fixed: "A Kubernetes cluster, on a VM on your machine or one you already have". A test in `copy-rules.test.mjs` now fails on "k3s cluster" in the site copy. Re-checked at 360px and 1280px, in light and dark, with no overflow.
 - **Not fixed here: the Walkthrough is the README's own wording.** It says "PRODUCTION-NOTES.md lists…" and "this README calls it Listing 1". The README is the source of truth for the walkthrough, so changing that wording is a README change for a separate decision, not a site change.

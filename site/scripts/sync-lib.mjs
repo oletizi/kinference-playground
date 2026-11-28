@@ -3,10 +3,7 @@
  * transform is unit-tested on strings.
  */
 import { posix } from 'node:path';
-
-const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
-const INLINE_CODE = /(`+)[\s\S]*?\1/g;
-const LINK = /(!?\[[^\]]*\])\(([^)\s]+)((?:\s+"[^"]*")?)\)/g;
+import { fromMarkdown } from 'mdast-util-from-markdown';
 
 /** yamlScalar: a frontmatter value, quoted only when plain YAML would misread it. */
 function yamlScalar(value) {
@@ -20,9 +17,13 @@ function frontmatter(title, description) {
 	return lines.join('\n');
 }
 
-/** rewriteTarget: one link target, rewritten for the site; see transformDoc. */
+/** isRelative: a link target that names a file next to the doc (not a URL, site path or anchor). */
+function isRelative(url) {
+	return url !== '' && !/^([a-z][a-z0-9+.-]*:|#|\/)/i.test(url);
+}
+
+/** rewriteTarget: one relative link target, rewritten for the site; see transformDoc. */
 function rewriteTarget(target, slug, sitePageBySrc, ghBase) {
-	if (/^(https?:|mailto:|#|\/)/.test(target)) return target;
 	const hashAt = target.indexOf('#');
 	const path = hashAt === -1 ? target : target.slice(0, hashAt);
 	const anchor = hashAt === -1 ? '' : target.slice(hashAt);
@@ -36,43 +37,75 @@ function rewriteTarget(target, slug, sitePageBySrc, ghBase) {
 	return `${ghBase}/${resolved}${anchor}`;
 }
 
-/**
- * rewriteOutsideInlineCode: rewrite the links in a line, except a link that
- * starts inside a code span. A link whose label is itself code
- * ([`pins.env`](pins.env)) starts outside any span, so it is rewritten.
- */
-function rewriteOutsideInlineCode(line, rewrite) {
-	const spans = [...line.matchAll(INLINE_CODE)].map((m) => [m.index, m.index + m[0].length]);
-	const inSpan = (at) => spans.some(([start, end]) => at > start && at < end);
-	return line.replace(LINK, (whole, label, target, title, at) =>
-		inSpan(at) ? whole : `${label}(${rewrite(target)}${title})`,
-	);
+function walk(node, visit) {
+	visit(node);
+	for (const child of node.children ?? []) walk(child, visit);
 }
 
 /**
- * transformDoc: a demo doc as a Starlight page. Drops the first H1 (Starlight
- * renders the title from frontmatter), prepends frontmatter, and rewrites
- * relative links: a sibling doc that has a site page becomes that page (anchor
- * kept); any other repo path becomes a GitHub URL. External, absolute and
- * anchor-only links, and everything inside code, are left unchanged.
+ * destinationSpan: where a link's or definition's target sits in the source, as
+ * [start, end) offsets. The parser gives the node's span and its decoded URL;
+ * the raw target is found inside the span and must match that URL, or the
+ * transform stops rather than guess.
+ */
+function destinationSpan(src, node) {
+	const { offset: start } = node.position.start;
+	const slice = src.slice(start, node.position.end.offset);
+	const pattern = node.type === 'definition' ? /^\[[^\]]*\]:\s*<?/ : /\]\(\s*<?/g;
+	let at = -1;
+	if (node.type === 'definition') {
+		const m = slice.match(pattern);
+		if (m) at = m[0].length;
+	} else {
+		for (const m of slice.matchAll(pattern)) at = m.index + m[0].length;
+	}
+	const raw = at === -1 ? '' : slice.slice(at).match(/^[^\s>)]*/)[0];
+	if (at === -1 || (raw !== node.url && encodeURI(raw) !== node.url)) {
+		throw new Error(`sync-docs: cannot locate the target ${node.url} in: ${slice}`);
+	}
+	return [start + at, start + at + raw.length];
+}
+
+/**
+ * transformDoc: a demo doc as a Starlight page. It works on the parsed Markdown,
+ * so code (fenced, indented or inline) is never touched:
+ * - drops the H1 (Starlight renders the title from frontmatter); a doc with no H1 fails;
+ * - prepends frontmatter;
+ * - rewrites relative link targets, inline or reference-style: a sibling doc
+ *   that has a site page becomes that page (anchor kept), any other repo path a
+ *   GitHub URL. External, site-absolute and anchor-only links are left alone;
+ * - fails on a relative image, or a relative href/src in raw HTML, which it
+ *   cannot rewrite.
+ * Line endings are normalized to \n. Everything else stays exactly as written.
  */
 export function transformDoc(markdown, { slug, title, description, sitePageBySrc, ghBase }) {
-	const rewrite = (t) => rewriteTarget(t, slug, sitePageBySrc, ghBase);
-	const body = markdown.replace(/^#\s.*\r?\n/m, '');
-	let fence = null;
-	const lines = body.split('\n').map((line) => {
-		const f = line.match(FENCE);
-		if (fence) {
-			if (f && f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
-			return line;
+	const src = markdown.replace(/\r\n?/g, '\n');
+	const edits = [];
+	let h1 = null;
+	walk(fromMarkdown(src), (node) => {
+		if (node.type === 'heading' && node.depth === 1 && !h1) h1 = node;
+		if (node.type === 'image' && isRelative(node.url)) {
+			throw new Error(`sync-docs: relative image ${node.url} is not supported on the site`);
 		}
-		if (f) {
-			fence = f[1];
-			return line;
+		if (node.type === 'html') {
+			for (const m of node.value.matchAll(/\b(?:href|src)\s*=\s*["']([^"']*)["']/gi)) {
+				if (isRelative(m[1])) throw new Error(`sync-docs: relative link ${m[1]} in raw HTML is not supported`);
+			}
 		}
-		return rewriteOutsideInlineCode(line, rewrite);
+		if ((node.type === 'link' || node.type === 'definition') && isRelative(node.url)) {
+			const [start, end] = destinationSpan(src, node);
+			edits.push({ start, end, text: rewriteTarget(node.url, slug, sitePageBySrc, ghBase) });
+		}
 	});
-	return frontmatter(title, description) + lines.join('\n').replace(/^\n+/, '');
+	if (!h1) throw new Error('sync-docs: the doc has no H1 (# title) to take the page title from');
+	const h1Start = h1.position.start.offset;
+	const h1End = src.indexOf('\n', h1.position.end.offset) + 1 || src.length;
+	const kept = edits.filter((e) => e.end <= h1Start || e.start >= h1End);
+	kept.push({ start: h1Start, end: h1End, text: '' });
+	kept.sort((a, b) => b.start - a.start);
+	let body = src;
+	for (const e of kept) body = body.slice(0, e.start) + e.text + body.slice(e.end);
+	return frontmatter(title, description) + body.replace(/^\n+/, '');
 }
 
 /**
@@ -107,6 +140,11 @@ export function pinsTable(pins) {
 		.filter((p) => !p.key.includes('SHA256'))
 		.map((p) => `| \`${p.key}\` | \`${cell(p.value)}\` | ${cell(p.comment)} |`);
 	return ['| Setting | Value | What it is |', '| --- | --- | --- |', ...rows].join('\n');
+}
+
+/** fencedYaml: a YAML file as a fenced block, closed on its own line even without a final newline. */
+export function fencedYaml(text) {
+	return '```yaml\n' + (text.endsWith('\n') ? text : `${text}\n`) + '```';
 }
 
 /** fillTemplate: replace the template's one marker with content. */

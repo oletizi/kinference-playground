@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { transformDoc, parsePins, pinsTable, fillTemplate } from './sync-lib.mjs';
+import { transformDoc, parsePins, pinsTable, fillTemplate, fencedYaml } from './sync-lib.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(here, '..', '..');
@@ -61,6 +61,52 @@ test('rewrites a link whose label is code', () => {
 	assert.ok(out.includes(`[\`pins.env\`](${GH}/demos/routing-policy/pins.env)`), out);
 });
 
+test('rewrites a link whose label wraps onto the next line', () => {
+	const out = transformDoc('# T\n\nSee [the production\nnotes](PRODUCTION-NOTES.md) first.\n', opts);
+	assert.ok(out.includes('[the production\nnotes](/demos/routing-policy/production-notes/)'), out);
+});
+
+test('rewrites a reference-style link definition', () => {
+	const out = transformDoc('# T\n\nSee [notes][pn].\n\n[pn]: PRODUCTION-NOTES.md#no-tls\n', opts);
+	assert.ok(out.includes('[pn]: /demos/routing-policy/production-notes/#no-tls'), out);
+});
+
+test('rewrites an angle-bracket link target', () => {
+	const out = transformDoc('# T\n\n[x](<PRODUCTION-NOTES.md>)\n', opts);
+	assert.ok(out.includes('[x](</demos/routing-policy/production-notes/>)'), out);
+});
+
+test('a relative link in raw HTML fails naming it', () => {
+	assert.throws(() => transformDoc('# T\n\n<a href="PRODUCTION-NOTES.md">notes</a>\n', opts), /PRODUCTION-NOTES\.md/);
+});
+
+test('a relative image fails naming it', () => {
+	assert.throws(() => transformDoc('# T\n\n![diagram](images/flow.png)\n', opts), /images\/flow\.png/);
+});
+
+test('leaves links in a fence indented inside a list untouched', () => {
+	const src = '# T\n\n1. Step:\n\n    ```\n    [a](b.md)\n    ```\n';
+	const out = transformDoc(src, opts);
+	assert.ok(out.includes('    [a](b.md)'), out);
+});
+
+test('drops the H1, not a shell comment in a fence above it', () => {
+	const src = '```bash\n# keep this comment\necho hi\n```\n\n# Title\n\nBody.\n';
+	const out = transformDoc(src, opts);
+	assert.ok(out.includes('# keep this comment'), out);
+	assert.ok(!out.includes('# Title'), out);
+});
+
+test('a doc without an H1 fails', () => {
+	assert.throws(() => transformDoc('No title here.\n', opts), /H1/);
+});
+
+test('normalizes CRLF line endings', () => {
+	const out = transformDoc('# T\r\n\r\nBody [x](PRODUCTION-NOTES.md).\r\n', opts);
+	assert.ok(!out.includes('\r'), JSON.stringify(out));
+	assert.ok(out.startsWith('---\ntitle: Walkthrough\ndescription: Every step of the demo.\n---\n\nBody'), JSON.stringify(out));
+});
+
 test('strips quotes from pin values', () => {
 	const pins = parsePins("# Image.\nSIM_IMAGE='x@sha256:y'\n");
 	assert.equal(pins.length, 1);
@@ -91,6 +137,11 @@ test('fills the listing marker verbatim', () => {
 	const out = fillTemplate('before\n\n<!-- listing-1 -->\n\nafter\n', '<!-- listing-1 -->', '```yaml\n' + listing + '```');
 	assert.ok(out.includes(listing), out);
 	assert.ok(!out.includes('<!-- listing-1 -->'));
+});
+
+test('fencedYaml closes the fence when the file has no trailing newline', () => {
+	assert.equal(fencedYaml('a: 1'), '```yaml\na: 1\n```');
+	assert.equal(fencedYaml('a: 1\n'), '```yaml\na: 1\n```');
 });
 
 test('missing source doc throws naming the path', () => {
