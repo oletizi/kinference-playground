@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+	<style>
+		.spine { stroke: #152238; }
+		.dropped { stroke: #56627a; }
+		.route { stroke: #9a5b00; fill: #9a5b00; }
+		@media (prefers-color-scheme: dark) {
+			.spine { stroke: #e3e8f0; }
+			.dropped { stroke: #9aa6bb; }
+			.route { stroke: #f2b33d; fill: #f2b33d; }
+		}
+	</style>
+	<path class="spine" d="M3 16h9" stroke-width="3" stroke-linecap="round" fill="none"/>
+	<path class="dropped" d="M12 16l9-7" stroke-width="3" stroke-linecap="round" fill="none"/>
+	<path class="dropped" d="M18 5.5l6 6" stroke-width="2.5" stroke-linecap="round" fill="none"/>
+	<path class="route" d="M12 16l11 7" stroke-width="3" stroke-linecap="round" fill="none"/>
+	<circle class="route" cx="25.5" cy="24.5" r="3.5"/>
+</svg>

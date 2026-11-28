@@ -1,0 +1,108 @@
+# Docs site design: "decision trace"
+
+How the kinference-playground docs site looks, and why. Read this before you change `src/styles/theme.css`, `src/components/`, or a page's structure.
+
+## Brief
+
+- **Subject:** Kinference deciding where an inference request goes under a routing policy. The demo runs two simulated model copies and a provider stand-in, and Listing 1's rule works in stages: `consider` the local copies, `exclude` the busy ones (`avoid-busy-replicas`), `select` by `PredictedTTFT`, and `Reject` when nothing is left.
+- **Audience:** platform engineers evaluating Kinference. They read long technical pages and type the commands.
+- **Primary job:** get the reader into the walkthrough with a correct picture of what the policy does.
+
+## Token plan
+
+### Color
+
+Light is the default reading surface. Dark is its own palette, not an inversion.
+
+| Name | Light | Dark | Role |
+| --- | --- | --- | --- |
+| paper | `#F3F5F8` | `#0F1A2B` | page background: cool grey-blue paper; a deep navy at night |
+| ink | `#152238` | `#E3E8F0` | body text, headings and diagram strokes |
+| ink-quiet | `#56627A` | `#9AA6BB` | secondary text, captions, dropped candidates |
+| rule | `#D3D9E3` | `#24324A` | hairlines, table borders and code panel edges |
+| route | `#9A5B00` | `#F2B33D` | the chosen path only: the one route a request takes. Used nowhere else |
+| link | `#2E3FB8` | `#A3AEFF` | links and the focus ring |
+
+Amber is the decision. It marks the path a request took, and nothing decorative. Navy and grey carry the structure. A dropped candidate is drawn in ink-quiet with a struck line; it is never red, because being dropped is the policy working, not an error.
+
+### Type
+
+- **Atkinson Hyperlegible Next** for everything a person reads: body and headings. It was designed for legibility, which suits pages people copy commands from. Headings at 700, tight leading, with no other display face.
+- **Atkinson Hyperlegible Mono** for code, commands, YAML, and the trace diagram's labels. The diagram's labels are policy field names, so they are code.
+- Scale, on a 1.25 ratio: 1rem body (17px base), headings 1.25 / 1.563 / 1.953 / 2.441rem, and the landing headline at 3.052rem (2.441rem on phones). Body line-height 1.6, headings 1.15. Measure capped at 72ch.
+
+### Layout
+
+The landing page is left-aligned, one column, at the same measure as the docs.
+
+```
++-------------------------------------------------------------+
+| kinference-playground                      [search] [GitHub] |
++-------------------------------------------------------------+
+| Runnable demos for Kinference routing policies.             |
+| One plain sentence: what you run and what you see.          |
+| [Start the walkthrough]  [How the policy works]             |
+|                                                             |
+|  request   tenant: research                                 |
+|     |                                                       |
+|  consider  copy-a   copy-b        provider: not considered  |
+|     |                                                       |
+|  exclude   copy-a  --x  more than 2 queued prompts          |
+|     |                                                       |
+|  select    copy-b  ====> served (HTTP 200)                  |
+|  caption: busy-copies step 2, from the walkthrough          |
+|                                                             |
+|  Demos                                                      |
+|  Routing policy   one line          Overview  Walkthrough   |
++-------------------------------------------------------------+
+```
+
+Doc pages use Starlight's layout, with theme tokens applied: a sidebar group per demo and a table of contents on the right. Tables and code panels scroll horizontally inside their own box.
+
+```
++------------+------------------------------------+---------+
+| Routing    | Title                              | On this |
+| policy     | prose at 72ch                      | page    |
+|  Overview  | [code panel, scrolls inside]       |         |
+|  Concepts  | [table, scrolls inside]            |         |
+|  ...       |                                    |         |
++------------+------------------------------------+---------+
+```
+
+### Principles
+
+1. **The signature is the policy's own decision trace.** The landing drawing is a real step from the walkthrough (busy-copies step 2), drawn in the policy's own stage names. It shows what Kinference does, not a picture of infrastructure.
+2. **Amber means the path taken.** It is spent once per diagram, and on nothing decorative.
+3. **Code is content.** Monospace appears only where the text is code: commands, YAML and field names.
+4. **Quiet chrome.** No eyebrow labels, no cards, no gradients and no shadows. Structure comes from rules and spacing.
+5. **One motion.** On load, the trace's stages appear in order, once. With reduced motion, the trace is static.
+
+## Review against the brief
+
+Each part of the first draft that read as a generic default, and what changed:
+
+- **Dark-first with one bright accent.** This is close to linkerd-playground's teal-on-slate, and to the stock "dark with acid accent" default. Changed: light paper is the default, dark is a navy palette of its own, and the accent is amber with a single meaning.
+- **Demo cards on a grid.** This is the SaaS-card kit, and there is one demo. Changed: demos are a plain list of rows, each with its own links, and a new demo is one more row.
+- **A hub-and-spoke "request routed to demo cards" drawing.** That was the plan's first idea. It pictures the site, not the subject, and with one demo it would have one spoke. Changed: the drawing is the decision trace of an actual request, which is what Kinference does.
+- **IBM Plex with a grotesque display face.** That is linkerd-playground's pairing. Changed: Atkinson Hyperlegible Next and Mono, one family, chosen for legibility.
+- **A "lowest PredictedTTFT" label on the select stage.** In busy-copies step 2 copy-b was the only copy left, so that label would claim a comparison that did not happen. Changed: the trace says copy-b was the only copy left, as the walkthrough does.
+
+## Critique log
+
+Screenshot reviews at 360px and 1280px, in light and dark, with what was fixed.
+
+### Pass 1: landing page and the generated pages
+
+Screenshots of the landing page, Concepts, Walkthrough, Reference and Production notes at 360px and 1280px, in light and dark. No page scrolls sideways at 360px.
+
+- **Trace spine broken into dashes.** Each segment only spanned a stage's bottom padding. Fixed: a node on every stage and one continuous spine from node to node. The segment into `select` and the final node are amber.
+- **Exclude stage read wrong.** The kept `copy-b` trailed after a long note on the same line. Fixed: one candidate per line, each with its own note.
+- **A rule split the splash title from its lede.** That was Starlight's divider between the title and content panels. Fixed: removed on the splash page only.
+- **Reference table squeezed on desktop.** The description column was crushed, making rows tall. Fixed: prose cells keep a 16rem minimum, and code values don't wrap.
+- **Tables on phones hid most of each row.** Fixed: below 40rem, rows stack. The first cell is bold, the header row is hidden, and long values wrap anywhere.
+- **Inline-code padding applied inside the trace.** This put notes about 5px left of their code on phones. Fixed: the inline-code rule skips trace candidates.
+- **On phones, "provider" read as a stage name.** Fixed: candidates indent under their stage below 40rem.
+- **The dark splash page was wider than the light one.** Starlight's splash width beat a bare `:root`, but only in dark mode. Fixed: `--sl-content-width` set on `:root[data-theme]`, so both themes measure 782px at 1280px.
+- **Light amber failed contrast.** `#B86E00` on paper was 3.65:1, below 4.5:1 for the chosen copy's text. Fixed: `#9A5B00` (4.97:1). The other text pairs measure 5.6:1 or better in both themes.
+- **Amber was spent on the sidebar's current-page marker.** That breaks "amber means the path taken". Fixed: the marker is ink.
+- **Not fixed here: the Walkthrough is the README's own wording.** It says "PRODUCTION-NOTES.md lists…" and "this README calls it Listing 1". The README is the source of truth for the walkthrough, so changing that wording is a README change for a separate decision, not a site change.
