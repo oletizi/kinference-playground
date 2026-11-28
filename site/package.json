@@ -12,6 +12,7 @@
     "dev": "astro dev",
     "prebuild": "npm run sync-docs",
     "build": "astro build",
+    "postbuild": "node scripts/check-links.mjs",
     "preview": "astro preview",
     "astro": "astro"
   },

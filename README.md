@@ -37,3 +37,8 @@ Intel Macs are not supported, because `kinfctl` has no release for them.
 
 Versions are pinned in `demos/routing-policy/pins.env`; they are the versions the
 playground was verified with.
+
+## Docs site
+
+`site/` holds a docs site built from the demos' own docs. Run it locally with
+`just site-dev`; [site/README.md](site/README.md) covers the rest.
