@@ -1,0 +1,285 @@
+#!/usr/bin/env bash
+# What every scenario script shares: the scenario names, the example
+# policy precondition and report header, one way to turn preconditions and a result
+# into a step's verdict, and the summary. Source this (after lib/common.sh,
+# lib/policy.sh, lib/scenario.sh and lib/findings.sh, with config_load done
+# and the demo's pins.env sourced); do not execute.
+#
+#   scn_check_name <name>        die unless <name> is a scenario, listing them
+#   scn_header <scenario> <ctx>  print the report header and stop unless
+#                                the example policy is in effect
+#                                (scn_require_example_policy)
+#   scn_require_example_policy <ctx>
+#                                print the policy in effect; die unless it is
+#                                the shipped example policy (the pinned name and
+#                                spec hash below, not whatever the file now
+#                                holds), attached to the pool and adopted by
+#                                Kinference
+#   scn_preconds <state>...      settled when every state is settled (a queue
+#                                or idle wait) or verified (a warm or reset);
+#                                anything else: changed. The one place a
+#                                step's preconditions are combined.
+#                                A state may carry a label: "<label>=<state>"
+#                                (e.g. "copy-a idle=settled").
+#   scn_pre_line <label=state>...
+#                                print a step's preconditions on one line
+#   scn_why <explanation> <label=state>...
+#                                the explanation when the preconditions all
+#                                held; otherwise a line saying they did not,
+#                                so no explanation is offered for a step that
+#                                did not test what it meant to
+#   scn_source <actual-json>     report_line's source: kinference for a 403
+#                                naming a rule, else policy-reading
+#   scn_verdict <expect> <actual-json> <state>...
+#                                check_result with scn_preconds of the states:
+#                                pass | fail | inconclusive
+#   scn_provider_verdict <verdict> <absent|present|uncovered>
+#                                a step that also claims the provider stand-in
+#                                received nothing: present fails it whatever
+#                                else happened; uncovered makes a pass
+#                                inconclusive (the log cannot show absence)
+#   scn_rejection_verdict <policy_check-status> <output>
+#                                broken-policy's check of one mistake: pass
+#                                only on status 1 with kinfctl's own E or W
+#                                finding lines; 0 is fail (a broken policy
+#                                accepted); anything else inconclusive
+#   scn_served_copy <actual-json>
+#                                copy-a or copy-b when the evidence says that
+#                                copy served the request, else unknown
+#   scn_other_copy <copy>        the other simulator copy
+#   scn_combine <verdict>...     one verdict for a step of several requests:
+#                                fail if any failed, else inconclusive if any
+#                                was, else pass
+#   scn_step5_observation <precondition-state> <step-5-copy> <step-3-copy>
+#                                cache-vs-load step 5's disposition: what
+#                                Kinference picked, next to where the no-cache
+#                                control went; never scored
+#   scn_step <verdict> <step> <expect> <actual-json> <explanation> <source>
+#                                one report line (report_line) with its
+#                                verdict in front of it. On fail or
+#                                inconclusive the explanation is labelled
+#                                "the policy intended:", not "per the
+#                                policy:": it is not what happened
+#   scn_required <name> <pass|fail|inconclusive>
+#   scn_finding <name> <disposition>
+#   scn_observation <name> <what was observed>
+#                                record a required check, a capability
+#                                finding or an unscored observation for the
+#                                summary (in the scenario's
+#                                own shell, not in $(...))
+#   scn_summary                  print every required check and finding;
+#                                return 0 only when every required check
+#                                passed. Findings never change the result.
+
+SCN_NAMES=(busy-copies cache-vs-load broken-policy)
+# The example policy as shipped: its name and the sha256 of its spec, hashed as
+# policy_in_effect hashes the live object (the spec as sorted compact JSON).
+# The scenarios' explanations describe this policy's rules (the queue limit
+# of 2, the research tenant, onEmpty: Reject), so they run only while it is
+# in effect, never against an edited copy, even one saved over
+# policies/example-policy.yaml. test/scenarios.bats checks this hash against
+# that file.
+SCN_EXAMPLE_NAME=sensitive-local
+SCN_EXAMPLE_SPEC_SHA256=12afb7204702e729ce27b1aadefc8878e0f0dac553ca3adfb19f3040a0d789a4
+# The rule a research request is refused by when every copy is excluded.
+# shellcheck disable=SC2034 # used by the scenario scripts
+SCN_RESEARCH_RULE=sensitive-workloads-stay-local
+
+_SCN_REQ_NAMES=()
+_SCN_REQ_VERDICTS=()
+_SCN_FIND_NAMES=()
+_SCN_FIND_DISPS=()
+_SCN_OBS_NAMES=()
+_SCN_OBS_DISPS=()
+
+scn_check_name() {
+  local n
+  for n in "${SCN_NAMES[@]}"; do
+    if [ "${1:-}" = "$n" ]; then return 0; fi
+  done
+  die "unknown scenario '${1:-}'; the scenarios are: ${SCN_NAMES[*]} (just run <scenario>)"
+}
+
+# _scn_field <key> <key=value lines>: the value of <key>, or "unknown".
+_scn_field() {
+  local v
+  v="$(awk -F= -v k="$1" '$1 == k { sub(/^[^=]*=/, ""); print; exit }' <<<"$2")"
+  printf '%s\n' "${v:-unknown}"
+}
+
+scn_require_example_policy() {
+  local ctx="${1:-}" wname="$SCN_EXAMPLE_NAME" wsha="$SCN_EXAMPLE_SPEC_SHA256" pie name sha att adp
+  [ -n "$ctx" ] || die "usage: scn_require_example_policy <kube-context>"
+  pie="$(policy_in_effect "$ctx")" || exit 1
+  name="$(_scn_field name "$pie")"; sha="$(_scn_field spec_sha256 "$pie")"
+  att="$(_scn_field attached "$pie")"; adp="$(_scn_field adopted "$pie")"
+  printf 'policy in effect: %s (spec sha256 %s), attached=%s adopted=%s\n' "$name" "$sha" "$att" "$adp"
+  if [ "$name" = "$wname" ] && [ "$sha" = "$wsha" ] && [ "$att" = yes ] && [ "$adp" = yes ]; then
+    printf 'The example policy (%s, spec sha256 %s) is in effect: attached to pool %s and adopted by Kinference\n' "$wname" "$wsha" "$POLICY_POOL"
+    return 0
+  fi
+  die "the scenarios run only while the example policy as shipped (policy $wname, spec sha256 $wsha) is attached to pool $POLICY_POOL and adopted by Kinference: their explanations describe its rules, so they do not run against an edited or different policy. In effect now: $name (spec sha256 $sha, attached=$att, adopted=$adp). To restore the example policy, from the top of the playground run: git checkout -- demos/routing-policy/policies/example-policy.yaml, then: just demo routing-policy policy-apply"
+}
+
+scn_header() {
+  local name="${1:-}" ctx="${2:-}"
+  [ -n "$name" ] && [ -n "$ctx" ] || die "usage: scn_header <scenario> <kube-context>"
+  [ -n "${KINFERENCE_VERSION:-}" ] || die "KINFERENCE_VERSION is not set; source the demo's pins.env first"
+  printf '== scenario %s (context %s, namespace %s)\n' "$name" "$ctx" "$NAMESPACE"
+  printf 'Kinference %s. The model servers are simulators: every timing here is simulated, not a measurement of real inference.\n' "$KINFERENCE_VERSION"
+  scn_require_example_policy "$ctx"
+}
+
+scn_preconds() {
+  local a s
+  [ "$#" -gt 0 ] || die "scn_preconds: no precondition states given"
+  for a in "$@"; do
+    s="${a##*=}"
+    case "$s" in
+      settled|verified) ;;
+      changed|timeout|unverified) echo changed; return 0 ;;
+      *) die "scn_preconds: '$s' is not a precondition state (settled, verified, changed, timeout, unverified)" ;;
+    esac
+  done
+  echo settled
+}
+
+scn_pre_line() {
+  local a out=""
+  [ "$#" -gt 0 ] || die "usage: scn_pre_line <label=state>..."
+  for a in "$@"; do out+="${out:+, }$a"; done
+  printf '  preconditions: %s\n' "$out"
+}
+
+scn_why() {
+  local text="${1:-}" state
+  [ "$#" -ge 2 ] || die "usage: scn_why <explanation> <label=state>..."
+  shift
+  state="$(scn_preconds "$@")" || exit 1
+  if [ "$state" = settled ]; then
+    printf '%s\n' "$text"
+  else
+    printf 'the preconditions did not hold (see the preconditions line), so this step did not test what it meant to\n'
+  fi
+}
+
+scn_source() {
+  local s r
+  s="$(jq -er '.status' <<<"${1:-}" 2>/dev/null)" || die "scn_source: '${1:-}' is not a send result"
+  r="$(jq -r '.rule // ""' <<<"$1")" || die "scn_source: cannot read the rule of '$1'"
+  if [ "$s" = 403 ] && [ -n "$r" ]; then echo kinference; else echo policy-reading; fi
+}
+
+scn_verdict() {
+  local expect="${1:-}" actual="${2:-}" state
+  [ "$#" -ge 3 ] || die "usage: scn_verdict <expect> <actual-json> <state>..."
+  shift 2
+  state="$(scn_preconds "$@")" || exit 1
+  check_result "$expect" "$actual" "$state"
+}
+
+scn_provider_verdict() {
+  case "${2:-}" in absent|present|uncovered) ;; *) die "scn_provider_verdict: provider state '${2:-}' is not absent, present or uncovered" ;; esac
+  case "${1:-}" in pass|fail|inconclusive) ;; *) die "scn_provider_verdict: verdict '${1:-}' is not pass, fail or inconclusive" ;; esac
+  if [ "$2" = present ]; then echo fail
+  elif [ "$1" = pass ] && [ "$2" = uncovered ]; then echo inconclusive
+  else echo "$1"; fi
+}
+
+scn_rejection_verdict() {
+  local rc="${1:-}" out="${2:-}"
+  [ "$#" -eq 2 ] || die "usage: scn_rejection_verdict <policy_check-status> <output>"
+  case "$rc" in
+    0) echo fail ;;
+    1) if grep -Eq '^[EW] ' <<<"$out"; then echo pass; else echo inconclusive; fi ;;
+    *) echo inconclusive ;;
+  esac
+}
+
+scn_served_copy() {
+  local d s
+  d="$(jq -er '.destination // "unknown"' <<<"${1:-}" 2>/dev/null)" || die "scn_served_copy: '${1:-}' is not a send result"
+  s="$(jq -r '.status' <<<"$1")" || die "scn_served_copy: cannot read the status of '$1'"
+  case "$s:$d" in 200:copy-a|200:copy-b) echo "$d" ;; *) echo unknown ;; esac
+}
+
+scn_other_copy() {
+  case "${1:-}" in copy-a) echo copy-b ;; copy-b) echo copy-a ;; *) die "scn_other_copy: '${1:-}' is not a simulator copy" ;; esac
+}
+
+scn_step() {
+  local verdict="${1:-}" line
+  [ "$#" -eq 6 ] || die "usage: scn_step <verdict> <step> <expect> <actual-json> <explanation> <source>"
+  shift
+  line="$(report_line "$@")" || exit 1
+  case "$verdict" in
+    fail|inconclusive) line="${line/per the policy: /the policy intended: }" ;;
+  esac
+  printf '[%s] %s\n' "$verdict" "$line"
+}
+
+scn_combine() {
+  local v out=pass
+  [ "$#" -gt 0 ] || die "usage: scn_combine <verdict>..."
+  for v in "$@"; do
+    case "$v" in
+      fail) out=fail ;;
+      inconclusive) if [ "$out" = pass ]; then out=inconclusive; fi ;;
+      pass) ;;
+      *) die "scn_combine: '$v' is not pass, fail or inconclusive" ;;
+    esac
+  done
+  echo "$out"
+}
+
+scn_step5_observation() {
+  local pre="${1:-}" d5="${2:-}" d3="${3:-}" control
+  [ "$#" -eq 3 ] || die "usage: scn_step5_observation <precondition-state> <step-5-copy> <step-3-copy>"
+  control="the no-cache control (step 3) went to $d3"
+  if [ "$d5" = unknown ]; then
+    echo "inconclusive: no evidence of the serving copy ($control); reported, not scored"
+  elif [ "$pre" != settled ]; then
+    echo "inconclusive: the preconditions did not hold (destination $d5; $control); reported, not scored"
+  else
+    echo "observed: Kinference picked $d5; $control; reported, not scored"
+  fi
+}
+
+scn_required() {
+  [ "$#" -eq 2 ] || die "usage: scn_required <name> <pass|fail|inconclusive>"
+  case "$2" in pass|fail|inconclusive) ;; *) die "scn_required: '$2' is not pass, fail or inconclusive" ;; esac
+  _SCN_REQ_NAMES+=("$1"); _SCN_REQ_VERDICTS+=("$2")
+}
+
+scn_finding() {
+  [ "$#" -eq 2 ] && [ -n "$2" ] || die "usage: scn_finding <name> <disposition>"
+  _SCN_FIND_NAMES+=("$1"); _SCN_FIND_DISPS+=("$2")
+}
+
+scn_observation() {
+  [ "$#" -eq 2 ] && [ -n "$2" ] || die "usage: scn_observation <name> <what was observed>"
+  _SCN_OBS_NAMES+=("$1"); _SCN_OBS_DISPS+=("$2")
+}
+
+scn_summary() {
+  local i n="${#_SCN_REQ_NAMES[@]}" bad=0
+  [ "$n" -gt 0 ] || die "scn_summary: no required check was recorded"
+  [ -n "${KINFERENCE_VERSION:-}" ] || die "scn_summary: KINFERENCE_VERSION is not set; source the demo's pins.env first"
+  printf '== summary (Kinference %s; timings are simulated)\n' "$KINFERENCE_VERSION"
+  for (( i = 0; i < n; i++ )); do
+    printf 'required check: %s: %s\n' "${_SCN_REQ_NAMES[$i]}" "${_SCN_REQ_VERDICTS[$i]}"
+    if [ "${_SCN_REQ_VERDICTS[$i]}" != pass ]; then bad=$(( bad + 1 )); fi
+  done
+  for i in ${_SCN_FIND_NAMES[@]+"${!_SCN_FIND_NAMES[@]}"}; do
+    printf 'capability finding: %s: %s\n' "${_SCN_FIND_NAMES[$i]}" "${_SCN_FIND_DISPS[$i]}"
+  done
+  for i in ${_SCN_OBS_NAMES[@]+"${!_SCN_OBS_NAMES[@]}"}; do
+    printf 'observation (not scored): %s: %s\n' "${_SCN_OBS_NAMES[$i]}" "${_SCN_OBS_DISPS[$i]}"
+  done
+  if [ "$bad" -eq 0 ]; then
+    printf 'result: all %s required check(s) passed (findings are reported, never scored)\n' "$n"
+    return 0
+  fi
+  printf 'result: %s of %s required check(s) did not pass (inconclusive is not a pass)\n' "$bad" "$n"
+  return 1
+}

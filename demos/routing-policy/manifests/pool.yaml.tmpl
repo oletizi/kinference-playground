@@ -1,0 +1,53 @@
+# Kinference's view of the model servers: one worker set per simulator copy
+# (Local destinations) and the pool that routes among the two copies and the
+# provider stand-in. The HTTPRoute in gateway.yaml.tmpl sends requests to
+# this pool. The simulators publish 16-token cache blocks (--block-size=16);
+# this release's InferenceWorkerSet has no block size field, and Kinference
+# learns the size from the events.
+---
+apiVersion: kinference.buoyant.io/v1alpha1
+kind: InferenceWorkerSet
+metadata:
+  name: copy-a
+  namespace: ${NAMESPACE}
+  labels:
+    app.kubernetes.io/managed-by: kinference-playground
+spec:
+  profile: default
+  serviceRef:
+    name: copy-a
+    port: http
+  kvEvents:
+    port: kv-pub
+  models:
+    - {name: ${MODEL_NAME}}
+---
+apiVersion: kinference.buoyant.io/v1alpha1
+kind: InferenceWorkerSet
+metadata:
+  name: copy-b
+  namespace: ${NAMESPACE}
+  labels:
+    app.kubernetes.io/managed-by: kinference-playground
+spec:
+  profile: default
+  serviceRef:
+    name: copy-b
+    port: http
+  kvEvents:
+    port: kv-pub
+  models:
+    - {name: ${MODEL_NAME}}
+---
+apiVersion: kinference.buoyant.io/v1alpha1
+kind: InferencePool
+metadata:
+  name: inference-pool
+  namespace: ${NAMESPACE}
+  labels:
+    app.kubernetes.io/managed-by: kinference-playground
+spec:
+  destinations:
+    - {kind: InferenceWorkerSet, name: copy-a}
+    - {kind: InferenceWorkerSet, name: copy-b}
+    - {kind: InferenceProvider, name: provider-standin, namespace: ${PROVIDER_NAMESPACE}}

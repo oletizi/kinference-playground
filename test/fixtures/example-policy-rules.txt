@@ -1,0 +1,17 @@
+rules:
+  - name: sensitive-workloads-stay-local
+    matches:
+      - tenant: research
+    route:
+      consider:
+        - models: { fromRequest: true }
+          backends: { type: Local }
+      exclude:
+        - name: avoid-busy-replicas
+          drop:
+            backend: { type: Local }
+            queuedPrompts: { greaterThan: 2 }
+      select:
+        - type: Local
+          minimize: PredictedTTFT
+      onEmpty: Reject

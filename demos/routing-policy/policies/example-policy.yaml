@@ -1,0 +1,35 @@
+# The example policy. `just demo routing-policy listing` prints its
+# spec.rules (scripts/print-listing.sh).
+#
+# Requests from the research tenant (the x-tenant header) are served only by
+# the local simulator copies: the provider stand-in is never considered. A
+# copy with more than two queued prompts is dropped, the one with the lowest
+# predicted time to first token is chosen, and if no copy is left the request
+# is rejected rather than sent elsewhere. Requests no rule matches are served
+# locally too (unmatched: ServeLocal).
+#
+# The namespace is left out on purpose: the playground applies the policy in
+# NAMESPACE from config.local.env, next to the pool it is attached to.
+apiVersion: kinference.buoyant.io/v1alpha1
+kind: InferencePolicy
+metadata:
+  name: sensitive-local
+spec:
+  unmatched: ServeLocal
+  rules:
+    - name: sensitive-workloads-stay-local
+      matches:
+        - tenant: research
+      route:
+        consider:
+          - models: { fromRequest: true }
+            backends: { type: Local }
+        exclude:
+          - name: avoid-busy-replicas
+            drop:
+              backend: { type: Local }
+              queuedPrompts: { greaterThan: 2 }
+        select:
+          - type: Local
+            minimize: PredictedTTFT
+        onEmpty: Reject

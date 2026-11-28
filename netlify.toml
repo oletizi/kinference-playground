@@ -1,0 +1,18 @@
+# Netlify build for the docs site.
+# The Astro project lives in site/, so `base` points Netlify there; `publish`
+# and `command` are then resolved relative to that base. This is a static
+# Starlight build, with no serverless adapter.
+[build]
+  base = "site"
+  command = "npm run build"
+  publish = "dist"
+  # The demo docs live outside base (at demos/), and the prebuild step
+  # (sync-docs) pulls them into site/. With base="site", Netlify's default
+  # change detection watches only site/, so rebuild when either site/ or
+  # demos/ changed. ':(top)' makes the pathspecs repo-root-relative even though
+  # this runs from base. Exit 0 skips the build; non-zero builds.
+  ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- ':(top)site' ':(top)demos'"
+
+[build.environment]
+  # Astro 7.4 needs Node >=22.23.4; "22" resolves to the newest 22.x release.
+  NODE_VERSION = "22"

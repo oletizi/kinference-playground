@@ -1,0 +1,16 @@
+# Values for the kinference chart (KINFERENCE_VERSION in pins.env).
+extension:
+  # The gateway extension through which Kinference picks a destination.
+  enabled: true
+  # The request header that names the tenant. The client sets it: this is
+  # configuration for the demo, not authentication and not a trusted tenant
+  # boundary.
+  tenantHeader: x-tenant
+config:
+  metrics:
+    # Tenants that get their own label on Kinference's metrics.
+    tenant_labels: [research]
+# JSON logs, with Kinference's per-request observation events (debug level);
+# the rest of the log level is the chart's default.
+logLevel: "kinference=info,kinference::observation=debug,dynamo_kv_router::indexer::radix_tree=error,dynamo_kv_router=warn"
+logFormat: json

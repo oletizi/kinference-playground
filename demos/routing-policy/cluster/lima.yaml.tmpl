@@ -1,0 +1,43 @@
+# Lima template for the playground VM. lib/provider-lima.sh fills in the
+# placeholders (image, sizes, API port) and writes the result to
+# .state/lima.yaml before `limactl start`. Edit pins in pins.env, not here.
+minimumLimaVersion: 2.0.0
+
+# The pinned Ubuntu image for this machine's architecture, checked against its
+# sha256 digest before Lima boots it.
+images:
+  - location: "@IMAGE_URL@"
+    arch: "@ARCH@"
+    digest: "sha256:@IMAGE_SHA256@"
+
+cpus: @CPUS@
+memory: "@MEMORY@"
+disk: "@DISK@"
+
+# No host directories inside the VM: the cluster needs none.
+mounts: []
+# k3s brings its own containerd.
+containerd:
+  system: false
+  user: false
+
+# The marker: up and down refuse to touch a VM of this name without it.
+# (Lima instances have no labels; a template param is kept with the instance
+# and shows in `limactl list --format json`. Lima requires every param to be
+# used, so the guest also records it in /etc/kinference-playground.)
+param:
+  playground: "@MARKER@"
+provision:
+  - mode: system
+    script: |
+      #!/bin/sh
+      echo "{{.Param.playground}}" > /etc/kinference-playground
+
+# Forward only the Kubernetes API server, to a host port the provider picked.
+# Lima would otherwise forward every port the guest listens on.
+portForwards:
+  - guestPort: 6443
+    hostIP: "127.0.0.1"
+    hostPort: @API_PORT@
+  - guestPortRange: [1, 65535]
+    ignore: true

@@ -1,0 +1,272 @@
+#!/usr/bin/env bash
+# Held-open load, the queue signal, cache warm and reset, and pool
+# membership. Sourced by lib/scenario.sh (its constants, forwards and request
+# helpers); do not source or execute it on its own.
+#
+#   hold_busy <copy> <n>      n held-open requests straight to the copy's
+#                             Service (runner's shell only; see scenario.sh)
+#   release_busy <copy>       stop that copy's held requests. The copy still
+#                             works through what it already queued: wait for
+#                             the queue signal to drain (SCN_DRAIN_TIMEOUT).
+#   wait_queue_settled <copy> <above|below> <threshold> <timeout-seconds>
+#                             settled | changed | timeout
+#   queue_still <copy> <above|below> <threshold>
+#                             settled | changed: one more read pair, right
+#                             after a probe
+#   warm <copy> <prompt-file> verified | unverified
+#   reset_caches              verified | unverified
+#   copies_membership         one JSON line: each copy's pods (name, uid,
+#                             restarts, ip), to compare before and after
+#
+# Busy: the copies run --max-num-seqs=1, so with n
+# held-open, non-streamed requests of SCN_BUSY_PROMPT_WORDS words and
+# max_tokens SCN_BUSY_MAX_TOKENS, one runs and the rest wait. They go to the
+# copy's Service, not through the gateway, so Kinference does not route them.
+#
+# Queue signal: Kinference's
+# kinference_worker_queued_prompts_mean30s{model="<MODEL_NAME>",worker="<pod-ip>:8000"}
+# on its admin port's /metrics. "above" means greater than the threshold
+# (the example policy drops a copy with more than 2), "below" at or below it. Busy
+# means observed busy: a state counts once two reads SCN_SETTLE_SECONDS apart
+# are on the same side. wait_queue_settled reads pairs until one settles on
+# the wanted side (settled); when the time is up it reports changed if some
+# read reached that side but did not stay, else timeout. Around a probe:
+# wait_queue_settled before it, queue_still after it; anything but settled
+# for both makes the step inconclusive (check_result in lib/findings.sh).
+#
+# Warm: one direct, non-streamed request with the prompt to the
+# copy's Service, max_tokens SCN_WARM_MAX_TOKENS. Verified when, after the
+# index refresh, Kinference's kinference_index_blocks is at least
+# floor(prompt_tokens / SCN_BLOCK_SIZE) with kinference_index_workers 1, and
+# the copy's vllm:prefix_cache_queries_total rose by prompt_tokens. Run
+# reset_caches first: the check expects only this copy in the index.
+#
+# Reset: POST /sleep then POST /wake_up on each copy (no
+# restart, so pool membership is unchanged). Verified when each copy's
+# GET /is_sleeping reads {"is_sleeping":false} and, after the index refresh,
+# kinference_index_blocks is 0.
+
+# _scn_copy <copy>: die unless <copy> is one of the simulator copies.
+_scn_copy() {
+  case "$1" in copy-a|copy-b) ;; *) die "'$1' is not a simulator copy; use copy-a or copy-b" ;; esac
+}
+
+hold_busy() {
+  local copy="${1:-}" n="${2:-}" port body words="" i rid
+  [ "$#" -eq 2 ] || die "usage: hold_busy <copy> <n>"
+  _scn_require_owner hold_busy
+  _scn_copy "$copy"
+  [[ "$n" =~ ^[1-9][0-9]*$ ]] || die "hold_busy: n='$n' must be a positive integer"
+  port="$(_scn_port "$copy")" || exit 1
+  for (( i = 1; i <= SCN_BUSY_PROMPT_WORDS; i++ )); do words+=" busy$i"; done
+  body="$(_scn_chat_json "${words# }" "$SCN_BUSY_MAX_TOKENS" false)" || exit 1
+  for (( i = 1; i <= n; i++ )); do
+    rid="$(_scn_request_id "busy-$copy-$i")" || exit 1
+    curl -s -o /dev/null --max-time "$SCN_BUSY_REQUEST_MAX_SECONDS" -H 'content-type: application/json' \
+      -H "x-request-id: $rid" "http://127.0.0.1:$port/v1/chat/completions" -d "$body" > /dev/null 2>&1 &
+    _SCN_LOAD_COPIES+=("$copy"); _SCN_LOAD_PIDS+=("$!")
+  done
+  log "holding $n requests open on $copy (sent to its Service, not through the gateway)"
+}
+
+release_busy() {
+  local copy="${1:-}" i keep_c=() keep_p=() stopped=0
+  [ "$#" -eq 1 ] || die "usage: release_busy <copy>"
+  _scn_copy "$copy"
+  for i in ${_SCN_LOAD_PIDS[@]+"${!_SCN_LOAD_PIDS[@]}"}; do
+    if [ "${_SCN_LOAD_COPIES[$i]}" = "$copy" ]; then
+      kill "${_SCN_LOAD_PIDS[$i]}" 2>/dev/null || true
+      wait "${_SCN_LOAD_PIDS[$i]}" 2>/dev/null || true
+      stopped=$(( stopped + 1 ))
+    else
+      keep_c+=("${_SCN_LOAD_COPIES[$i]}"); keep_p+=("${_SCN_LOAD_PIDS[$i]}")
+    fi
+  done
+  _SCN_LOAD_COPIES=(${keep_c[@]+"${keep_c[@]}"}); _SCN_LOAD_PIDS=(${keep_p[@]+"${keep_p[@]}"})
+  log "stopped $stopped held request(s) on $copy; it still works through what it already queued"
+}
+
+# _scn_get <port> <path> <what>: GET 127.0.0.1:<port><path>; die naming <what>.
+_scn_get() {
+  curl -sf --max-time "$SCN_HTTP_MAX_SECONDS" "http://127.0.0.1:$1$2" ||
+    die "cannot read $3 (GET $2 on 127.0.0.1:$1)"
+}
+
+# _scn_kinference_metrics: Kinference's admin /metrics page.
+_scn_kinference_metrics() {
+  local port
+  port="$(_scn_port admin)" || exit 1
+  _scn_get "$port" /metrics "Kinference's metrics on its admin port"
+}
+
+# _scn_metric <name> [label-fragment]...: from a metrics page on stdin, the
+# value of the first sample of <name> whose labels contain every fragment.
+# Returns 1 when there is none: no default.
+_scn_metric() {
+  local name="$1" v
+  shift
+  v="$(SCN_FRAGS="$(printf '%s\n' "$@")" awk -v n="$name" '
+    BEGIN { nf = split(ENVIRON["SCN_FRAGS"], f, "\n") }
+    /^#/ { next }
+    {
+      m = $1; base = m; sub(/\{.*/, "", base)
+      if (base != n) next
+      for (i = 1; i <= nf; i++) if (f[i] != "" && index(m, f[i]) == 0) next
+      print $2; exit
+    }')"
+  [ -n "$v" ] || return 1
+  printf '%s\n' "$v"
+}
+
+# _scn_pods <copy>: the copy's pods as kubectl's JSON list.
+_scn_pods() {
+  kubectl --context "$_SCN_CTX" get pods -n "$NAMESPACE" -l "app.kubernetes.io/name=$1" -o json ||
+    die "cannot list the pods of $1 in namespace $NAMESPACE (context $_SCN_CTX)"
+}
+
+# _scn_copy_ip <copy>: the IP of the copy's one pod.
+_scn_copy_ip() {
+  local pods ip
+  pods="$(_scn_pods "$1")" || exit 1
+  ip="$(jq -r 'if (.items | length) == 1 then (.items[0].status.podIP // "") else "" end' <<<"$pods")" ||
+    die "cannot read the pods of $1"
+  [ -n "$ip" ] || die "$1 does not have exactly one pod with an IP in namespace $NAMESPACE; see: kubectl -n $NAMESPACE get pods -l app.kubernetes.io/name=$1"
+  printf '%s\n' "$ip"
+}
+
+# _scn_queue_mean <copy> <ip>: Kinference's queue mean for the copy.
+_scn_queue_mean() {
+  local page model v
+  model="$(_scn_model)" || exit 1
+  page="$(_scn_kinference_metrics)" || exit 1
+  v="$(_scn_metric kinference_worker_queued_prompts_mean30s "model=\"$model\"" "worker=\"$2:$SCN_COPY_PORT\"" <<<"$page")" ||
+    die "Kinference reports no kinference_worker_queued_prompts_mean30s for $1 (model=\"$model\", worker=\"$2:$SCN_COPY_PORT\"): it has not scraped that copy"
+  printf '%s\n' "$v"
+}
+
+# _scn_side <value> <threshold>: above or below.
+_scn_side() {
+  if awk -v v="$1" -v t="$2" 'BEGIN { exit !(v + 0 > t + 0) }'; then echo above; else echo below; fi
+}
+
+# _scn_queue_args <copy> <side> <threshold>: validate the shared arguments.
+_scn_queue_args() {
+  _scn_copy "$1"
+  case "$2" in above|below) ;; *) die "queue side must be above or below, not '$2'" ;; esac
+  [[ "$3" =~ ^[0-9]+([.][0-9]+)?$ ]] || die "queue threshold '$3' must be a number"
+}
+
+# _scn_queue_pair <copy> <ip> <threshold>: two reads SCN_SETTLE_SECONDS apart,
+# printed as "<v1> <v2> <side1> <side2>".
+_scn_queue_pair() {
+  local v1 v2 s1 s2
+  v1="$(_scn_queue_mean "$1" "$2")" || exit 1
+  sleep "$SCN_SETTLE_SECONDS"
+  v2="$(_scn_queue_mean "$1" "$2")" || exit 1
+  s1="$(_scn_side "$v1" "$3")" || exit 1
+  s2="$(_scn_side "$v2" "$3")" || exit 1
+  printf '%s %s %s %s\n' "$v1" "$v2" "$s1" "$s2"
+}
+
+wait_queue_settled() {
+  local copy="${1:-}" side="${2:-}" thr="${3:-}" timeout="${4:-}" ip deadline now pair v1 v2 s1 s2 reached=0 result
+  [ "$#" -eq 4 ] || die "usage: wait_queue_settled <copy> <above|below> <threshold> <timeout-seconds>"
+  _scn_queue_args "$copy" "$side" "$thr"
+  [[ "$timeout" =~ ^[0-9]+$ ]] || die "wait_queue_settled: timeout '$timeout' must be a whole number of seconds"
+  ip="$(_scn_copy_ip "$copy")" || exit 1
+  now="$(date +%s)" || die "cannot read the time"
+  deadline=$(( now + timeout ))
+  while :; do
+    pair="$(_scn_queue_pair "$copy" "$ip" "$thr")" || exit 1
+    read -r v1 v2 s1 s2 <<<"$pair"
+    if [ "$s1" = "$side" ] && [ "$s2" = "$side" ]; then result=settled; break; fi
+    if [ "$s1" = "$side" ] || [ "$s2" = "$side" ]; then reached=1; fi
+    now="$(date +%s)" || die "cannot read the time"
+    if [ "$now" -ge "$deadline" ]; then
+      if [ "$reached" = 1 ]; then result=changed; else result=timeout; fi
+      break
+    fi
+    sleep "$SCN_POLL_SECONDS"
+  done
+  log "$copy queue mean (Kinference): $v1 then $v2, ${SCN_SETTLE_SECONDS}s apart; wanted $side $thr: $result"
+  echo "$result"
+}
+
+queue_still() {
+  local copy="${1:-}" side="${2:-}" thr="${3:-}" ip pair v1 v2 s1 s2 result=changed
+  [ "$#" -eq 3 ] || die "usage: queue_still <copy> <above|below> <threshold>"
+  _scn_queue_args "$copy" "$side" "$thr"
+  ip="$(_scn_copy_ip "$copy")" || exit 1
+  pair="$(_scn_queue_pair "$copy" "$ip" "$thr")" || exit 1
+  read -r v1 v2 s1 s2 <<<"$pair"
+  if [ "$s1" = "$side" ] && [ "$s2" = "$side" ]; then result=settled; fi
+  log "$copy queue mean (Kinference) after the probe: $v1 then $v2; still $side $thr: $result"
+  echo "$result"
+}
+
+# _scn_sim_counter <page> <copy>: vllm:prefix_cache_queries_total from a
+# copy's metrics page. A labelled counter has no sample until it is first
+# incremented, so on a simulator's page (it has vllm:num_requests_waiting)
+# with no sample of it, it is 0. Any other page is an error.
+_scn_sim_counter() {
+  local v
+  _scn_metric 'vllm:num_requests_waiting' <<<"$1" > /dev/null ||
+    die "$2's metrics page is not a simulator's (no vllm:num_requests_waiting)"
+  if v="$(_scn_metric 'vllm:prefix_cache_queries_total' <<<"$1")"; then printf '%s\n' "$v"; else echo 0; fi
+}
+
+warm() {
+  local copy="${1:-}" file="${2:-}" port prompt body rid resp pt page before after q0 q1 blocks workers want ok
+  [ "$#" -eq 2 ] || die "usage: warm <copy> <prompt-file>"
+  _scn_copy "$copy"
+  port="$(_scn_port "$copy")" || exit 1
+  prompt="$(_scn_prompt "$file")" || exit 1
+  body="$(_scn_chat_json "$prompt" "$SCN_WARM_MAX_TOKENS" false)" || exit 1
+  before="$(_scn_get "$port" /metrics "$copy's metrics")" || exit 1
+  q0="$(_scn_sim_counter "$before" "$copy")" || exit 1
+  rid="$(_scn_request_id "warm-$copy")" || exit 1
+  resp="$(curl -sf --max-time "$SCN_REQUEST_MAX_SECONDS" -H 'content-type: application/json' -H "x-request-id: $rid" \
+    "http://127.0.0.1:$port/v1/chat/completions" -d "$body")" || die "warm: request $rid to $copy's Service failed"
+  pt="$(jq -er '.usage.prompt_tokens | numbers' <<<"$resp")" || die "warm: $copy's answer to $rid has no usage.prompt_tokens"
+  sleep "$SCN_INDEX_REFRESH_SECONDS"
+  page="$(_scn_kinference_metrics)" || exit 1
+  blocks="$(_scn_metric kinference_index_blocks <<<"$page")" || die "Kinference reports no kinference_index_blocks"
+  workers="$(_scn_metric kinference_index_workers <<<"$page")" || die "Kinference reports no kinference_index_workers"
+  after="$(_scn_get "$port" /metrics "$copy's metrics")" || exit 1
+  q1="$(_scn_sim_counter "$after" "$copy")" || exit 1
+  want=$(( pt / SCN_BLOCK_SIZE ))
+  ok="$(awk -v b="$blocks" -v w="$workers" -v want="$want" -v q0="$q0" -v q1="$q1" -v pt="$pt" \
+    'BEGIN { print ((w + 0 == 1 && b + 0 >= want && q1 - q0 == pt) ? "verified" : "unverified") }')" ||
+    die "warm: cannot compare the readings"
+  log "warm $copy: request $rid, prompt_tokens $pt; Kinference index $blocks block(s) (need at least $want) for $workers worker(s) (need 1); $copy prefix_cache_queries_total $q0 -> $q1 (need +$pt): $ok"
+  echo "$ok"
+}
+
+reset_caches() {
+  local c port s awake=0 page blocks ok=unverified
+  [ "$#" -eq 0 ] || die "usage: reset_caches"
+  for c in "${SCN_COPIES[@]}"; do
+    port="$(_scn_port "$c")" || exit 1
+    curl -sf -X POST --max-time "$SCN_HTTP_MAX_SECONDS" "http://127.0.0.1:$port/sleep" > /dev/null ||
+      die "reset_caches: POST /sleep on $c failed (the copy needs --enable-sleep-mode and VLLM_SERVER_DEV_MODE=1)"
+    curl -sf -X POST --max-time "$SCN_HTTP_MAX_SECONDS" "http://127.0.0.1:$port/wake_up" > /dev/null ||
+      die "reset_caches: POST /wake_up on $c failed"
+    s="$(_scn_get "$port" /is_sleeping "whether $c is asleep")" || exit 1
+    if jq -e '.is_sleeping == false' <<<"$s" > /dev/null 2>&1; then awake=$(( awake + 1 )); fi
+  done
+  sleep "$SCN_INDEX_REFRESH_SECONDS"
+  page="$(_scn_kinference_metrics)" || exit 1
+  blocks="$(_scn_metric kinference_index_blocks <<<"$page")" || die "Kinference reports no kinference_index_blocks"
+  if [ "$awake" = "${#SCN_COPIES[@]}" ] && awk -v b="$blocks" 'BEGIN { exit !(b + 0 == 0) }'; then ok=verified; fi
+  log "reset_caches: $awake of ${#SCN_COPIES[@]} copies awake after sleep and wake_up; Kinference index $blocks block(s) (need 0): $ok"
+  echo "$ok"
+}
+
+copies_membership() {
+  local a b
+  a="$(_scn_pods copy-a)" || exit 1
+  b="$(_scn_pods copy-b)" || exit 1
+  jq -nc --argjson a "$a" --argjson b "$b" '[($a, $b) | .items[] | {name: .metadata.name, uid: .metadata.uid,
+    restarts: [.status.containerStatuses[]?.restartCount], ip: .status.podIP}] | sort_by(.name)' ||
+    die "cannot read the copies' pods"
+}

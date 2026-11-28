@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Test stub: logs every call and answers from fixture files (see fixture-stub.bash).
+source "$(dirname "$0")/fixture-stub.bash"
+fixture_stub limactl --no-context-flag "$@"

@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Test stub: prints STUB_SHA256 as the file's digest, in shasum -a 256 format.
+echo "${STUB_SHA256:?STUB_SHA256 not set}  ${!#}"

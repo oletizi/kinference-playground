@@ -1,3 +1,44 @@
-kinference-playground
+# kinference-playground
 
-A working example of Kinference routing policy on Kubernetes with simulated model servers. Contents are added on the `initial-build` branch.
+A working example of Kinference routing policy on Kubernetes with simulated model servers.
+
+The playground gives you a Kubernetes cluster with simulated model servers
+(llm-d-inference-sim), Kinference, an example routing policy, a policy check, and canned
+test load that prints the policy's effects.
+
+> **This is a teaching demo, not a deployment blueprint.** It takes deliberate shortcuts
+> to keep the mechanics legible. Do not run this configuration in a real environment.
+> See the demo's [PRODUCTION-NOTES.md](demos/routing-policy/PRODUCTION-NOTES.md).
+
+**Timings are simulated.** The model servers are simulators, so nothing here is a
+performance figure.
+
+## Demos
+
+| Demo | What it shows |
+|------|---------------|
+| [routing-policy](demos/routing-policy/) | An example Kinference routing policy, checked and exercised with canned test load. |
+
+## Running a demo
+
+```bash
+just demos                              # list demos
+just demo routing-policy config         # run a demo target
+just test                               # run the test suite (needs bats, jq, kubectl and python3)
+```
+
+Each demo is self-contained under `demos/<name>/` with its own README, which takes you
+from prerequisites through the cluster, the policy, the scenarios and cleanup. Local
+settings go in `config.local.env` and runtime state in `.state/`; both are git-ignored.
+
+Platforms: macOS arm64 (with Lima, or a remote libvirt host over SSH), Linux amd64 or
+arm64 (with libvirt, local or on a remote host over SSH), or any dedicated, disposable Kubernetes cluster you already have.
+Intel Macs are not supported, because `kinfctl` has no release for them.
+
+Versions are pinned in `demos/routing-policy/pins.env`; they are the versions the
+playground was verified with.
+
+## Docs site
+
+`site/` holds a docs site built from the demos' own docs. Run it locally with
+`just site-dev`; [site/README.md](site/README.md) covers the rest.

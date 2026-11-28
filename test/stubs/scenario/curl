@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Test stub for the scenario library: no network. Logs each call to
+# STUB_CALL_LOG as "curl <METHOD> <url> <x-request-id> <tenant> <data>" and
+# answers from STUB_FIXTURES/curl/<key>, where <key> is "<METHOD> <url>"
+# without the scheme and with every "/" written as "%" (see curl_key in
+# test/scenario_helpers.bash). The method is -X's, else POST with -d, else GET.
+#
+#   <key>[.<n>]           the body (the n-th identical call's, if present)
+#   <key>[.<n>].headers   the headers; the status is the first line's code
+#                         (no headers file: 200)
+#   No body and no headers file: exit 7, as curl does when it cannot connect.
+#   -f with a status of 400 or more: no body, exit 22. -o / -D / -w
+#   '%{http_code}' write as curl does.
+#
+# A request whose x-request-id contains "-busy-" is held open: "<pid> <id>"
+# is appended to STUB_HOLD_PIDS and it sleeps until killed.
+method="" out="" hdr="" fmt="" data="" url="" fail=0 rid="" tenant=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -X) method="$2"; shift 2 ;;
+    -o) out="$2"; shift 2 ;;
+    -D) hdr="$2"; shift 2 ;;
+    -w) fmt="$2"; shift 2 ;;
+    -d) data="$2"; shift 2 ;;
+    --max-time) shift 2 ;;
+    -H)
+      case "$2" in
+        x-request-id:*) rid="${2#x-request-id: }" ;;
+        x-tenant:*) tenant="${2#x-tenant: }" ;;
+      esac
+      shift 2 ;;
+    -*f*) fail=1; shift ;;
+    -*) shift ;;
+    *) url="$1"; shift ;;
+  esac
+done
+[ -n "$method" ] || { if [ -n "$data" ]; then method=POST; else method=GET; fi; }
+printf 'curl %s %s rid=%s tenant=%s data=%s\n' "$method" "$url" "$rid" "$tenant" "$data" >> "${STUB_CALL_LOG:?STUB_CALL_LOG not set}"
+
+case "$rid" in
+  *-busy-*)
+    echo "$$ $rid" >> "${STUB_HOLD_PIDS:?STUB_HOLD_PIDS not set}"
+    exec sleep 300 ;;
+esac
+
+key="$method ${url#http://}"
+file="${STUB_FIXTURES:?STUB_FIXTURES not set}/curl/${key//\//%}"
+n=$(( $(cat "$file.calls" 2>/dev/null || echo 0) + 1 ))
+echo "$n" > "$file.calls"
+body="" headers=""
+if [ -f "$file.$n" ]; then body="$file.$n"; elif [ -f "$file" ]; then body="$file"; fi
+if [ -f "$file.$n.headers" ]; then headers="$file.$n.headers"; elif [ -f "$file.headers" ]; then headers="$file.headers"; fi
+if [ -z "$body" ] && [ -z "$headers" ]; then
+  echo "curl: (7) stub has no fixture for: $key" >&2
+  exit 7
+fi
+code=200
+if [ -n "$headers" ]; then code="$(head -n 1 "$headers" | awk '{print $2}')"; fi
+if [ "$fail" = 1 ] && [ "$code" -ge 400 ]; then
+  echo "curl: (22) The requested URL returned error: $code" >&2
+  exit 22
+fi
+if [ -n "$hdr" ]; then
+  if [ -n "$headers" ]; then cat "$headers" > "$hdr"; else printf 'HTTP/1.1 200 OK\r\n\r\n' > "$hdr"; fi
+fi
+if [ -n "$out" ]; then
+  if [ -n "$body" ]; then cat "$body" > "$out"; else : > "$out"; fi
+elif [ -n "$body" ]; then
+  cat "$body"
+fi
+if [ "$fmt" = '%{http_code}' ]; then printf '%s' "$code"; fi
+exit 0
