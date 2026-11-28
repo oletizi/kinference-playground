@@ -1,0 +1,104 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+import { transformDoc, parsePins, pinsTable, fillTemplate } from './sync-lib.mjs';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const repoRoot = join(here, '..', '..');
+const demoDir = join(repoRoot, 'demos', 'routing-policy');
+const GH = 'https://github.com/oletizi/kinference-playground/blob/main';
+
+const opts = {
+	slug: 'routing-policy',
+	title: 'Walkthrough',
+	description: 'Every step of the demo.',
+	sitePageBySrc: { 'README.md': 'walkthrough', 'PRODUCTION-NOTES.md': 'production-notes' },
+	ghBase: GH,
+};
+
+test('strips the first H1 and prepends frontmatter', () => {
+	const out = transformDoc('# Routing policy with Kinference\n\nBody text.\n', opts);
+	assert.ok(out.startsWith('---\ntitle: Walkthrough\n'), out);
+	assert.ok(!/^# /m.test(out), out);
+	assert.ok(out.includes('Body text.'));
+});
+
+test('rewrites a sibling-doc link with its anchor', () => {
+	const out = transformDoc('# T\n\nSee [x](PRODUCTION-NOTES.md#no-tls).\n', opts);
+	assert.ok(out.includes('[x](/demos/routing-policy/production-notes/#no-tls)'), out);
+});
+
+test('rewrites a repo file link to GitHub', () => {
+	const out = transformDoc('# T\n\n[l](policies/listing-1.yaml)\n', opts);
+	assert.ok(out.includes(`[l](${GH}/demos/routing-policy/policies/listing-1.yaml)`), out);
+});
+
+test('resolves a parent-relative link', () => {
+	const out = transformDoc('# T\n\n[r](../../README.md)\n', opts);
+	assert.ok(out.includes(`[r](${GH}/README.md)`), out);
+});
+
+test('leaves external and anchor links alone', () => {
+	const src = '# T\n\n[a](https://lima-vm.io/) and [b](#troubleshooting)\n';
+	const out = transformDoc(src, opts);
+	assert.ok(out.includes('[a](https://lima-vm.io/)'), out);
+	assert.ok(out.includes('[b](#troubleshooting)'), out);
+});
+
+test('leaves links inside code untouched', () => {
+	const src = '# T\n\nInline `[a](b.md)` here.\n\n```\n[a](b.md)\n```\n';
+	const out = transformDoc(src, opts);
+	assert.ok(out.includes('`[a](b.md)`'), out);
+	assert.ok(out.includes('```\n[a](b.md)\n```'), out);
+});
+
+test('rewrites a link whose label is code', () => {
+	const out = transformDoc('# T\n\nPinned in [`pins.env`](pins.env).\n', opts);
+	assert.ok(out.includes(`[\`pins.env\`](${GH}/demos/routing-policy/pins.env)`), out);
+});
+
+test('strips quotes from pin values', () => {
+	const pins = parsePins("# Image.\nSIM_IMAGE='x@sha256:y'\n");
+	assert.equal(pins.length, 1);
+	assert.equal(pins[0].value, 'x@sha256:y');
+});
+
+test('keeps the comment above a pin', () => {
+	const pins = parsePins(readFileSync(join(demoDir, 'pins.env'), 'utf8'));
+	const gw = pins.find((p) => p.key === 'GATEWAY_CHART_VERSION');
+	assert.ok(gw, 'GATEWAY_CHART_VERSION parsed');
+	assert.ok(!gw.comment.includes('\n'), gw.comment);
+	assert.ok(gw.comment.startsWith('Version of the gateway and gateway-crds charts'), gw.comment);
+	assert.ok(gw.comment.endsWith('the playground pins this version).'), gw.comment);
+});
+
+test('omits sha256 pins', () => {
+	const table = pinsTable(parsePins(readFileSync(join(demoDir, 'pins.env'), 'utf8')));
+	assert.ok(!table.includes('GWAPI_STANDARD_INSTALL_SHA256'), table);
+	assert.match(table, /\| `KINFERENCE_VERSION` \| `0\.1\.0-alpha\.8` \|/);
+});
+
+test('fillTemplate throws without the marker', () => {
+	assert.throws(() => fillTemplate('no marker here', '<!-- pins -->', 'x'), /<!-- pins -->/);
+});
+
+test('fills the listing marker verbatim', () => {
+	const listing = readFileSync(join(demoDir, 'policies', 'listing-1.yaml'), 'utf8');
+	const out = fillTemplate('before\n\n<!-- listing-1 -->\n\nafter\n', '<!-- listing-1 -->', '```yaml\n' + listing + '```');
+	assert.ok(out.includes(listing), out);
+	assert.ok(!out.includes('<!-- listing-1 -->'));
+});
+
+test('missing source doc throws naming the path', () => {
+	const empty = mkdtempSync(join(tmpdir(), 'sync-empty-'));
+	const r = spawnSync(process.execPath, [join(here, 'sync-docs.mjs')], {
+		env: { ...process.env, SYNC_DEMO_DIR: empty },
+		encoding: 'utf8',
+	});
+	assert.notEqual(r.status, 0);
+	assert.match(r.stderr, /README\.md/);
+});

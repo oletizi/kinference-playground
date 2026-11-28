@@ -25,4 +25,4 @@ site-dev:
 
 # Run the docs site's script tests
 site-test:
-    cd site && {{site_node}} 'node --test scripts/'
+    cd site && {{site_node}} 'node --test "scripts/*.test.mjs"'
