@@ -105,4 +105,14 @@ Screenshots of the landing page, Concepts, Walkthrough, Reference and Production
 - **The dark splash page was wider than the light one.** Starlight's splash width beat a bare `:root`, but only in dark mode. Fixed: `--sl-content-width` set on `:root[data-theme]`, so both themes measure 782px at 1280px.
 - **Light amber failed contrast.** `#B86E00` on paper was 3.65:1, below 4.5:1 for the chosen copy's text. Fixed: `#9A5B00` (4.97:1). The other text pairs measure 5.6:1 or better in both themes.
 - **Amber was spent on the sidebar's current-page marker.** That breaks "amber means the path taken". Fixed: the marker is ink.
+### Pass 2: the hand-written pages
+
+Full-page screenshots of Overview, Concepts and Reference at 360px and 1280px, in light and dark. A check on every page: no page scrolls sideways at 360px, and no code block scrolls.
+
+- **Bold inline code read as "matches :".** The code's padding sat between the term and its colon. Fixed: list items that lead with a policy field use plain code, and only prose terms are bold.
+- **Long lines in Listing 1 and the walkthrough's commands ran off the code panel.** This happened even on desktop: 11 blocks on the walkthrough. Fixed: code blocks wrap and keep their indent, and the copy button still copies the original lines. On phones, one wrapped comment line sits a couple of pixels past the panel's edge, which isn't visible.
+- **A stale build hid the wrap setting.** Astro kept the old rendered Markdown in `.astro/`. Fixed: `just site-build` clears `.astro/` and `dist/` first.
+- **Copy check:**
+  - Every claim on Overview, Concepts and Reference traces to the demo README, PRODUCTION-NOTES, Listing 1, the demo Justfile or `config.example.env`.
+  - The `listing` command is described as printing `spec.rules`, the part Listing 1 shows. The source names the article; the site doesn't.
 - **Not fixed here: the Walkthrough is the README's own wording.** It says "PRODUCTION-NOTES.md lists…" and "this README calls it Listing 1". The README is the source of truth for the walkthrough, so changing that wording is a README change for a separate decision, not a site change.
