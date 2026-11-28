@@ -2,7 +2,7 @@
 # has no `backend: { type: Local }` line. queuedPrompts is known only for
 # local copies, so without that line the exclusion does not say which kind
 # of destination it is about, and kinfctl rejects it. Otherwise this is the
-# example policy, listing-1.yaml.
+# example policy, example-policy.yaml.
 apiVersion: kinference.buoyant.io/v1alpha1
 kind: InferencePolicy
 metadata:

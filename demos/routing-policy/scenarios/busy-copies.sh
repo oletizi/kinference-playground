@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# busy-copies: how Listing 1's avoid-busy-replicas exclusion changes where a
+# busy-copies: how the example policy's avoid-busy-replicas exclusion changes where a
 # research request goes. Run it with: just run busy-copies
 #
 #   1. Both copies idle: a research request is served locally.

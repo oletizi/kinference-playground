@@ -15,13 +15,12 @@ left. This demo gives you one working example you can read, edit, check and exer
 
 - a Kubernetes cluster (a VM on your machine, or a cluster you provide) with simulated
   model servers, Kinference, and a stand-in for an external model provider;
-- the example policy, [`policies/listing-1.yaml`](policies/listing-1.yaml);
+- the example policy, [`policies/example-policy.yaml`](policies/example-policy.yaml);
 - `kinfctl`, Kinference's own policy checker, run before the policy is applied;
 - three canned scenarios that send test load and print what the policy did.
 
 It is the companion to an article about Kinference routing policy. You do not need the
-article to use it. The article prints the example policy as its Listing 1, and this
-README calls it Listing 1 too; the article explains what it is for.
+article to use it.
 
 All commands below run from the repository root with `just demo routing-policy <target>`.
 To list the targets: `just demo routing-policy default`. Policy file arguments (for
@@ -168,7 +167,7 @@ just demo routing-policy status        # what is installed, readiness, which pol
 
 ## 5. Read and edit the policy
 
-`policies/listing-1.yaml` is the example policy. In words: requests from the `research`
+`policies/example-policy.yaml` is the example policy. In words: requests from the `research`
 tenant (the `x-tenant` header, which the client sets; it is not authentication) are
 served only by the local simulator copies, never the provider stand-in. A copy with more
 than two queued prompts is dropped; of those left, the one with the lowest predicted time
@@ -176,28 +175,27 @@ to first token is chosen; if none is left, the request is rejected rather than s
 elsewhere. Requests no rule matches are served locally too.
 
 ```bash
-just demo routing-policy listing       # the policy's rules, as the article prints them
+just demo routing-policy listing       # prints the policy's rules (its spec.rules)
 ```
 
 To experiment, copy the file and change the copy: the queue limit, the tenant,
 `onEmpty`. Then check and apply the copy (the next two sections), for example:
 
 ```bash
-cp demos/routing-policy/policies/listing-1.yaml demos/routing-policy/policies/my-policy.yaml
+cp demos/routing-policy/policies/example-policy.yaml demos/routing-policy/policies/my-policy.yaml
 just demo routing-policy policy-check policies/my-policy.yaml
 ```
 
-Leave
-`policies/listing-1.yaml` as shipped.
+Leave `policies/example-policy.yaml` as shipped.
 
-The scenarios in section 8 are written for Listing 1 as shipped, and their explanations
-describe its rules. They check the policy in effect against Listing 1's shipped spec
-(a fixed hash, not whatever the file holds now) and refuse to run against any other
-policy, an edited `listing-1.yaml` included: they name the policy in effect and stop
-without sending anything. To run them after experimenting, restore Listing 1 from the
-top of the playground with
-`git checkout -- demos/routing-policy/policies/listing-1.yaml` (needed only if you edited
-it) and `just demo routing-policy policy-apply`.
+The scenarios in section 8 are written for the example policy as shipped, and their
+explanations describe its rules. They check the policy in effect against the shipped
+policy's spec (a fixed hash, not whatever the file holds now) and refuse to run against
+any other policy, an edited `example-policy.yaml` included: they name the policy in
+effect and stop without sending anything. To run them after experimenting, restore the
+example policy from the top of the playground with
+`git checkout -- demos/routing-policy/policies/example-policy.yaml` (needed only if you
+edited it) and `just demo routing-policy policy-apply`.
 
 ## 6. Check the policy
 
@@ -300,7 +298,7 @@ and prints a report. A line such as `[pass] step 2: expected ...; got ...` is on
   prints one as `observation (not scored)`.
 - The exit code is `0` only when every required check passed, and `1` when any required
   check failed or was inconclusive. Findings and observations never change it. A
-  scenario that stops with an `[error]` line (Listing 1 not in effect, a port taken, a
+  scenario that stops with an `[error]` line (the example policy not in effect, a port taken, a
   forward that would not start) also exits 1 and prints no summary.
 
 Because the model servers are simulators, a "busy" copy is one the scenario holds busy
@@ -309,7 +307,7 @@ to directly. Timings are simulated, and none of this is a performance figure.
 
 ### busy-copies
 
-Listing 1's `avoid-busy-replicas` exclusion, step by step. All four steps are required checks.
+The example policy's `avoid-busy-replicas` exclusion, step by step. All four steps are required checks.
 
 1. Both copies idle: a research request is served by a local copy.
 2. The copy that served step 1 is made busy (queue above 2): the next request goes to
@@ -330,7 +328,7 @@ shown are unchanged, and every verdict, evidence and summary line is kept.
 == scenario busy-copies (context kind-kinference-playground, namespace kinference-playground)
 Kinference 0.1.0-alpha.8. The model servers are simulators: every timing here is simulated, not a measurement of real inference.
 policy in effect: sensitive-local (spec sha256 12afb7204702e729ce27b1aadefc8878e0f0dac553ca3adfb19f3040a0d789a4), attached=yes adopted=yes
-Listing 1 (sensitive-local, spec sha256 12afb7204702e729ce27b1aadefc8878e0f0dac553ca3adfb19f3040a0d789a4) is in effect: attached to pool inference-pool and adopted by Kinference
+The example policy (sensitive-local, spec sha256 12afb7204702e729ce27b1aadefc8878e0f0dac553ca3adfb19f3040a0d789a4) is in effect: attached to pool inference-pool and adopted by Kinference
 …
 -- step 1: both copies idle
   preconditions: copy-a idle=settled, copy-b idle=settled
@@ -402,7 +400,7 @@ Sample report (exit 0), trimmed where marked with `…`:
 == scenario cache-vs-load (context kind-kinference-playground, namespace kinference-playground)
 Kinference 0.1.0-alpha.8. The model servers are simulators: every timing here is simulated, not a measurement of real inference.
 policy in effect: sensitive-local (spec sha256 12afb7204702e729ce27b1aadefc8878e0f0dac553ca3adfb19f3040a0d789a4), attached=yes adopted=yes
-Listing 1 (sensitive-local, spec sha256 12afb7204702e729ce27b1aadefc8878e0f0dac553ca3adfb19f3040a0d789a4) is in effect: attached to pool inference-pool and adopted by Kinference
+The example policy (sensitive-local, spec sha256 12afb7204702e729ce27b1aadefc8878e0f0dac553ca3adfb19f3040a0d789a4) is in effect: attached to pool inference-pool and adopted by Kinference
 …
 -- step 1: caches reset, copy-a warmed directly with P, P sent through the gateway
 …
@@ -462,7 +460,7 @@ Sample report (exit 0), complete:
 == scenario broken-policy (context kind-kinference-playground, namespace kinference-playground)
 Kinference 0.1.0-alpha.8. The model servers are simulators: every timing here is simulated, not a measurement of real inference.
 policy in effect: sensitive-local (spec sha256 12afb7204702e729ce27b1aadefc8878e0f0dac553ca3adfb19f3040a0d789a4), attached=yes adopted=yes
-Listing 1 (sensitive-local, spec sha256 12afb7204702e729ce27b1aadefc8878e0f0dac553ca3adfb19f3040a0d789a4) is in effect: attached to pool inference-pool and adopted by Kinference
+The example policy (sensitive-local, spec sha256 12afb7204702e729ce27b1aadefc8878e0f0dac553ca3adfb19f3040a0d789a4) is in effect: attached to pool inference-pool and adopted by Kinference
 -- kinfctl check policies/mistakes/unknown-model.yaml, against pool inference-pool (context kind-kinference-playground); kinfctl's output follows unchanged
 policies/mistakes/unknown-model.yaml: kinference-playground/unknown-model
 W   spec.rules[0].route.consider[0].models.names[0]: UnknownModel: rule `sensitive-workloads-stay-local`: no destination of pool kinference-playground/inference-pool declares a model named `example/NoSuchModel-70B`, by name or alias, so nothing matches it. Declared: sim-model. If an engine serves `example/NoSuchModel-70B` without declaring it, add it to that worker set's `spec.models`
@@ -534,9 +532,10 @@ remove it. With `lima`, Lima keeps the downloaded Ubuntu image in its own cache;
 - **`uninstall` refuses.** It found objects it did not record in a recorded namespace, or
   custom resources it could not tie to its record. It deleted nothing and kept the
   record. Remove or move the listed objects, then run it again.
-- **A scenario stops with "the scenarios run only while Listing 1 as shipped ... is
-  attached".** The message names the policy in effect now. Restore Listing 1 with
-  `git checkout -- demos/routing-policy/policies/listing-1.yaml` if you edited it, then
+- **A scenario stops with "the scenarios run only while the example policy as shipped
+  ... is attached".** The message names the policy in effect now. Restore the example
+  policy with `git checkout -- demos/routing-policy/policies/example-policy.yaml` if you
+  edited it, then
   run `policy-apply` with the default file.
 
 ## Running the tests

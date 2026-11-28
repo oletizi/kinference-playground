@@ -1,0 +1,303 @@
+/* kinference-playground: "decision trace". The plan and its reasons are in
+ * site/DESIGN.md.
+ *
+ *   1. Tokens:        palette and type roles, light and dark
+ *   2. Starlight map: tokens bound to Starlight's variables
+ *   3. Reading:       headings, prose, code, tables, callouts, links
+ *   4. Chrome:        header, sidebar, table of contents
+ *   5. Floor:         focus, selection, reduced motion
+ */
+
+/* 1. Tokens. Starlight's :root is the dark theme; light overrides it. */
+:root {
+	--kp-sans: 'Atkinson Hyperlegible Next', system-ui, -apple-system, sans-serif;
+	--kp-mono: 'Atkinson Hyperlegible Mono', ui-monospace, 'SFMono-Regular', monospace;
+
+	--kp-paper: #0f1a2b;
+	--kp-paper-sink: #0b1422;
+	--kp-panel: #142238;
+	--kp-ink: #e3e8f0;
+	--kp-ink-quiet: #9aa6bb;
+	--kp-rule: #24324a;
+	--kp-route: #f2b33d;
+	--kp-link: #a3aeff;
+}
+
+:root[data-theme='light'] {
+	--kp-paper: #f3f5f8;
+	--kp-paper-sink: #e9edf2;
+	--kp-panel: #e9edf3;
+	--kp-ink: #152238;
+	--kp-ink-quiet: #56627a;
+	--kp-rule: #d3d9e3;
+	--kp-route: #9a5b00;
+	--kp-link: #2e3fb8;
+}
+
+/* 2. Starlight map: the only place the tokens are bound to Starlight. */
+:root,
+:root[data-theme='light'] {
+	--sl-font: var(--kp-sans);
+	--sl-font-mono: var(--kp-mono);
+	--sl-color-accent-low: var(--kp-panel);
+	--sl-color-accent: var(--kp-link);
+	--sl-color-accent-high: var(--kp-link);
+	--sl-color-text-accent: var(--kp-link);
+	--sl-color-white: var(--kp-ink);
+	--sl-color-gray-1: var(--kp-ink);
+	--sl-color-gray-2: var(--kp-ink);
+	--sl-color-gray-3: var(--kp-ink-quiet);
+	--sl-color-gray-4: var(--kp-ink-quiet);
+	--sl-color-gray-5: var(--kp-rule);
+	--sl-color-gray-6: var(--kp-panel);
+	--sl-color-black: var(--kp-paper);
+	--sl-color-bg: var(--kp-paper);
+	--sl-color-bg-nav: var(--kp-paper-sink);
+	--sl-color-bg-sidebar: var(--kp-paper-sink);
+	--sl-color-bg-inline-code: var(--kp-panel);
+	--sl-color-hairline: var(--kp-rule);
+	--sl-color-hairline-light: var(--kp-rule);
+	--sl-color-hairline-shade: var(--kp-rule);
+	--sl-line-height: 1.6;
+	--sl-line-height-headings: 1.15;
+	/* 1.25 scale on a 1rem body */
+	--sl-text-h5: 1rem;
+	--sl-text-h4: 1.25rem;
+	--sl-text-h3: 1.563rem;
+	--sl-text-h2: 1.953rem;
+	--sl-text-h1: 2.441rem;
+	--sl-text-title: 2.441rem;
+}
+
+/* The reading measure. [data-theme] matches both themes at the same
+   specificity, high enough to win over Starlight's wider splash width; a bare
+   :root lost to it in dark mode only. */
+:root[data-theme] {
+	--sl-content-width: 46rem;
+}
+
+html {
+	font-size: 106.25%; /* 17px body */
+	background: var(--kp-paper);
+}
+
+body {
+	background: var(--kp-paper);
+	color: var(--kp-ink);
+}
+
+/* 3. Reading */
+.sl-markdown-content :is(h1, h2, h3, h4, h5) {
+	font-weight: 700;
+	letter-spacing: -0.01em;
+	color: var(--kp-ink);
+}
+
+.sl-markdown-content :is(p, li) {
+	max-width: 72ch;
+}
+
+.sl-markdown-content a {
+	color: var(--kp-link);
+	text-underline-offset: 0.18em;
+	text-decoration-thickness: 1px;
+}
+
+.sl-markdown-content a:hover {
+	text-decoration-thickness: 2px;
+}
+
+/* Code panels and inline code: code is content, so it stays plain. */
+.sl-markdown-content :not(pre, .trace__candidate, .trace__stage) > code {
+	padding: 0.1em 0.35em;
+	border-radius: 3px;
+	font-size: 0.9em;
+}
+
+.expressive-code .frame {
+	--ec-brdRad: 4px;
+	--ec-frm-edActTabIndBg: var(--kp-route);
+}
+
+.expressive-code pre {
+	overflow-x: auto;
+}
+
+/* Tables scroll inside their own box on narrow screens. */
+.sl-markdown-content table {
+	display: block;
+	max-width: 100%;
+	overflow-x: auto;
+	border-collapse: collapse;
+	font-size: 0.94em;
+}
+
+.sl-markdown-content :is(th, td) {
+	border-bottom: 1px solid var(--kp-rule);
+	padding: 0.45rem 0.75rem 0.45rem 0;
+	vertical-align: top;
+	text-align: left;
+}
+
+.sl-markdown-content th {
+	font-weight: 700;
+	border-bottom-width: 2px;
+}
+
+.sl-markdown-content td code {
+	white-space: nowrap;
+}
+
+/* A prose cell keeps a readable width; the table scrolls instead of squeezing it. */
+.sl-markdown-content td:not(:has(> code:only-child)) {
+	min-width: 16rem;
+}
+
+/* On a phone a scrolled table hides most of each row, so rows stack instead:
+   each cell on its own line, the first one bold, a rule between rows. */
+@media (max-width: 40rem) {
+	.sl-markdown-content table,
+	.sl-markdown-content :is(tbody, tr, td) {
+		display: block;
+		overflow-x: visible;
+	}
+
+	.sl-markdown-content thead {
+		display: none;
+	}
+
+	.sl-markdown-content tr {
+		padding: 0.6rem 0;
+		border-bottom: 1px solid var(--kp-rule);
+	}
+
+	.sl-markdown-content td {
+		border: 0;
+		padding: 0.1rem 0;
+		min-width: 0;
+	}
+
+	.sl-markdown-content td:first-child {
+		font-weight: 700;
+	}
+
+	.sl-markdown-content td code {
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+}
+
+/* Callouts: a rule on the left and no fill, so they read as notes, not alarms. */
+.starlight-aside {
+	background: transparent;
+	border-inline-start: 3px solid var(--kp-ink-quiet);
+	border-radius: 0;
+	padding: 0.25rem 0 0.25rem 1rem;
+}
+
+.starlight-aside--caution {
+	border-inline-start-color: var(--kp-route);
+}
+
+.starlight-aside__title {
+	color: var(--kp-ink);
+	font-weight: 700;
+}
+
+.starlight-aside__icon {
+	color: var(--kp-ink-quiet);
+}
+
+.starlight-aside--caution .starlight-aside__icon {
+	color: var(--kp-route);
+}
+
+/* Landing page: left-aligned, at the docs' measure. */
+[data-has-hero='false'] .content-panel h1#_top,
+.splash-lede h1 {
+	font-size: var(--kp-headline, 3.052rem);
+}
+
+/* The splash page's title and lede are one block: no rule between them. */
+:root:has(.lede) .content-panel + .content-panel {
+	border-top: 0;
+	padding-top: 0;
+}
+
+.lede {
+	font-size: 1.25rem;
+	line-height: 1.5;
+	color: var(--kp-ink-quiet);
+	max-width: 46ch;
+}
+
+.actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.75rem 1.5rem;
+	align-items: center;
+	margin-top: 1.5rem;
+}
+
+.sl-markdown-content .action {
+	font-weight: 700;
+	color: var(--kp-link);
+	text-decoration: none;
+}
+
+.sl-markdown-content .action:hover {
+	text-decoration: underline;
+}
+
+.sl-markdown-content .action--primary {
+	color: var(--kp-paper);
+	background: var(--kp-ink);
+	padding: 0.6rem 1.1rem;
+	border-radius: 4px;
+}
+
+.sl-markdown-content .action--primary:hover {
+	text-decoration: none;
+	background: var(--kp-route);
+	color: var(--kp-ink);
+}
+
+@media (max-width: 40rem) {
+	:root {
+		--kp-headline: 2.441rem;
+	}
+}
+
+/* 4. Chrome */
+.site-title {
+	font-weight: 700;
+	color: var(--kp-ink);
+	letter-spacing: -0.01em;
+}
+
+nav.sidebar a[aria-current='page'],
+nav.sidebar a[aria-current='page']:hover {
+	background: transparent;
+	color: var(--kp-ink);
+	font-weight: 700;
+	box-shadow: inset 3px 0 0 var(--kp-ink); /* ink, not amber: amber is only the request's path */
+}
+
+/* 5. Floor */
+:focus-visible {
+	outline: 2px solid var(--kp-link);
+	outline-offset: 2px;
+}
+
+::selection {
+	background: color-mix(in srgb, var(--kp-route) 30%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation: none !important;
+		transition: none !important;
+	}
+}

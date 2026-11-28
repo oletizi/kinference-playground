@@ -2,7 +2,7 @@
 # in the pool serves (the simulators serve the model in pins.env, MODEL_NAME).
 # Checked on its own, the policy looks fine: kinfctl can only see the mistake
 # when it is given the pool and its destinations (just policy-check does
-# both). Otherwise this is the example policy, listing-1.yaml.
+# both). Otherwise this is the example policy, example-policy.yaml.
 apiVersion: kinference.buoyant.io/v1alpha1
 kind: InferencePolicy
 metadata:
