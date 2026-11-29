@@ -3,8 +3,16 @@
 # membership. Sourced by lib/scenario.sh (its constants, forwards and request
 # helpers); do not source or execute it on its own.
 #
-#   hold_busy <copy> <n>      n held-open requests straight to the copy's
-#                             Service (runner's shell only; see scenario.sh)
+#   hold_busy <copy> <n> [replenish]
+#                             n held-open requests straight to the copy's
+#                             Service (runner's shell only; see scenario.sh).
+#                             With replenish: n client loops instead, each
+#                             re-sending a SCN_HOLD_WORDS-word request
+#                             (max_tokens SCN_HOLD_MAX_TOKENS) as soon as
+#                             the last completes, until released. A one-off
+#                             batch drains; the loops keep the queue full
+#                             for as long as the hold runs, while a request
+#                             queued behind them still completes.
 #   release_busy <copy>       stop that copy's held requests. The copy still
 #                             works through what it already queued: wait for
 #                             the queue signal to drain (SCN_DRAIN_TIMEOUT).
@@ -78,22 +86,54 @@ _scn_warmed_file() {
   printf '%s/warmed\n' "$_SCN_TMP"
 }
 
+# _scn_hold_loop <port> <copy> <loop> <body>: run in the background; sends
+# one held request after another (ids busy-<copy>-<loop>-<k>) until stopped.
+# TERM stops the request in flight too, so nothing outlives the loop. A
+# request that fails is logged and re-sent after SCN_POLL_SECONDS; a hold
+# that never fills the queue shows up as the settle's timeout.
+_scn_hold_loop() {
+  local port="$1" copy="$2" loop="$3" body="$4" k=0 rid c=""
+  trap 'if [ -n "$c" ]; then kill "$c" 2>/dev/null; wait "$c" 2>/dev/null; fi; exit 0' TERM
+  while :; do
+    k=$(( k + 1 ))
+    rid="$(_scn_request_id "busy-$copy-$loop-$k")" || exit 1
+    curl -s -o /dev/null --max-time "$SCN_BUSY_REQUEST_MAX_SECONDS" -H 'content-type: application/json' \
+      -H "x-request-id: $rid" "http://127.0.0.1:$port/v1/chat/completions" -d "$body" > /dev/null 2>&1 &
+    c=$!
+    if ! wait "$c"; then
+      log "hold on $copy: request $rid did not complete; sending the next in ${SCN_POLL_SECONDS}s"
+      sleep "$SCN_POLL_SECONDS"
+    fi
+    c=""
+  done
+}
+
 hold_busy() {
-  local copy="${1:-}" n="${2:-}" port body words="" i rid
-  [ "$#" -eq 2 ] || die "usage: hold_busy <copy> <n>"
+  local copy="${1:-}" n="${2:-}" mode="${3:-}" port body words="" i rid
+  local nw="$SCN_BUSY_PROMPT_WORDS" nt="$SCN_BUSY_MAX_TOKENS"
+  [ "$#" -eq 2 ] || { [ "$#" -eq 3 ] && [ "$mode" = replenish ]; } || die "usage: hold_busy <copy> <n> [replenish]"
   _scn_require_owner hold_busy
   _scn_copy "$copy"
   [[ "$n" =~ ^[1-9][0-9]*$ ]] || die "hold_busy: n='$n' must be a positive integer"
   port="$(_scn_port "$copy")" || exit 1
-  for (( i = 1; i <= SCN_BUSY_PROMPT_WORDS; i++ )); do words+=" busy$i"; done
-  body="$(_scn_chat_json "${words# }" "$SCN_BUSY_MAX_TOKENS" false)" || exit 1
+  if [ -n "$mode" ]; then nw="$SCN_HOLD_WORDS"; nt="$SCN_HOLD_MAX_TOKENS"; fi
+  for (( i = 1; i <= nw; i++ )); do words+=" busy$i"; done
+  body="$(_scn_chat_json "${words# }" "$nt" false)" || exit 1
   for (( i = 1; i <= n; i++ )); do
-    rid="$(_scn_request_id "busy-$copy-$i")" || exit 1
-    curl -s -o /dev/null --max-time "$SCN_BUSY_REQUEST_MAX_SECONDS" -H 'content-type: application/json' \
-      -H "x-request-id: $rid" "http://127.0.0.1:$port/v1/chat/completions" -d "$body" > /dev/null 2>&1 &
+    if [ -n "$mode" ]; then
+      _scn_hold_loop "$port" "$copy" "$i" "$body" &
+    else
+      rid="$(_scn_request_id "busy-$copy-$i")" || exit 1
+      curl -s -o /dev/null --max-time "$SCN_BUSY_REQUEST_MAX_SECONDS" -H 'content-type: application/json' \
+        -H "x-request-id: $rid" "http://127.0.0.1:$port/v1/chat/completions" -d "$body" > /dev/null 2>&1 &
+    fi
     _SCN_LOAD_COPIES+=("$copy"); _SCN_LOAD_PIDS+=("$!")
   done
-  log "holding $n requests open on $copy (sent to its Service, not through the gateway)"
+  if [ -n "$mode" ]; then
+    log "holding $n replenishing request loops on $copy ($nw-word requests, max_tokens $nt, each re-sent as it completes; sent to its Service, not through the gateway)"
+  else
+    log "holding $n requests open on $copy (sent to its Service, not through the gateway)"
+  fi
 }
 
 release_busy() {

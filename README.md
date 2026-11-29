@@ -20,6 +20,7 @@ performance figure.
 | [routing-policy](demos/routing-policy/) | An example Kinference routing policy, checked and exercised with canned test load. |
 | [provider-burst](demos/provider-burst/) | Local copies first, burst to a provider stand-in when every copy is busy, and fail closed for a tenant that must stay local. |
 | [model-aliases](demos/model-aliases/) | Stable model names: a request by an alias, by the upstream name, by an alias two worker sets share, and for a model nobody serves. |
+| [batch-headroom](demos/batch-headroom/) | Batch work runs only on a copy with room to spare and is refused when no copy has room, while interactive work is still served locally. |
 
 ## Running a demo
 

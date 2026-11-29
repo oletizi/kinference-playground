@@ -79,6 +79,12 @@ source "$_SCN_LIB/ownership.sh"
 : "${SCN_BUSY_REQUESTS:=6}"
 : "${SCN_BUSY_PROMPT_WORDS:=300}"
 : "${SCN_BUSY_MAX_TOKENS:=300}"
+# Keeping a copy busy for a while (hold_busy ... replenish): client loops per
+# copy, each re-sending a request of this many words, with this max_tokens,
+# as soon as the last completes.
+: "${SCN_HOLD_LOOPS:=6}"
+: "${SCN_HOLD_WORDS:=30}"
+: "${SCN_HOLD_MAX_TOKENS:=30}"
 # A held request gives up after this long if nothing stops it.
 : "${SCN_BUSY_REQUEST_MAX_SECONDS:=900}"
 # Waits for the queue signal (wait_queue_settled): to settle above the

@@ -132,6 +132,16 @@ SCN_BURST_SPEC_SHA256=ff0349edf44fe826e3622b47d3f846f4132e9e7257599bae1eec4595fa
 # shellcheck disable=SC2034
 SCN_BURST_RULE=burst-to-provider
 
+# The batch-headroom policy as shipped (demos/batch-headroom/policies/
+# batch-headroom.yaml), pinned the same way (test/batch_headroom.bats), and
+# the rule a batch-jobs request is refused by when no copy has room.
+# shellcheck disable=SC2034 # used by the batch-headroom scenario
+SCN_BATCH_NAME=batch-headroom
+# shellcheck disable=SC2034
+SCN_BATCH_SPEC_SHA256=af82a440bbf2e1211abab7ec46ad47e16f3972e005a94c28d5b5f1a82678bf91
+# shellcheck disable=SC2034
+SCN_BATCH_RULE=batch-needs-headroom
+
 _SCN_REQ_NAMES=()
 _SCN_REQ_VERDICTS=()
 _SCN_FIND_NAMES=()

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The idle wait and the provider stand-in's log check. Sourced by
+# The idle wait and the simulators' log checks. Sourced by
 # lib/scenario.sh (its constants, forwards and helpers, and
 # lib/scenario_measure.sh's metric readers); do not source or execute it on
 # its own. Both only read the forwards gw_open opened, so they can run in $(...).
@@ -44,6 +44,17 @@
 #       send one marker request straight to the stand-in's Service; returns 1
 #       (logging it) if it failed. A marker that was not sent is simply
 #       missing from the log, which provider_bracket reports as uncovered.
+#   sim_mark <simulator> <marker-id>
+#       the same, straight to any simulator gw_open forwarded (a copy, or a
+#       demo's); provider_mark is sim_mark for the provider stand-in. It
+#       waits for the marker's response, so the marker is logged before the
+#       caller goes on.
+#   sim_bracket <simulator> <request-id> <before-marker> <after-marker> <since>
+#       provider_bracket's check on that simulator's log (its one pod in
+#       NAMESPACE, labelled app.kubernetes.io/name=<simulator>), for a step
+#       that claims the request never reached it. A copy carrying a hold logs
+#       a great deal and its log rotates, so a marker after the request alone
+#       is no coverage there either.
 #   provider_bracket <request-id> <before-marker> <after-marker> <since>
 #       absent | present | uncovered: the stricter form of provider_saw, for
 #       a step that claims the stand-in received nothing. The caller takes
@@ -132,21 +143,33 @@ _scn_log_has() {
   awk -v id="$2" '{ for (i = 1; i < NF; i++) if ($i == "X-Request-Id:" && $(i + 1) == id) f = 1 } END { exit !f }' <<<"$1"
 }
 
-# _scn_provider_pod <what> <since>: the provider stand-in's one pod, running
-# since before <since>; prints nothing (logging why, as <what>) when its log
-# may not cover <since>: not exactly one running pod, or a container started
-# after it (a restart loses log lines).
-_scn_provider_pod() {
-  local what="$1" since="$2" pns pods pod started
-  pns="$NAMESPACE$OWN_PROVIDER_NS_SUFFIX"
-  pods="$(kubectl --context "$_SCN_CTX" get pods -n "$pns" -l "app.kubernetes.io/name=$SCN_PROVIDER_SERVICE" -o json)" ||
-    die "cannot list the provider stand-in's pods in namespace $pns (context $_SCN_CTX)"
+# _scn_log_target <simulator>: "<namespace> <app-name>" for the simulator
+# whose log a bracket reads: provider is the provider stand-in in its
+# namespace, anything else a simulator gw_open forwarded, in NAMESPACE.
+_scn_log_target() {
+  if [ "$1" = provider ]; then
+    printf '%s %s\n' "$NAMESPACE$OWN_PROVIDER_NS_SUFFIX" "$SCN_PROVIDER_SERVICE"
+  else
+    _scn_sim "$1"
+    printf '%s %s\n' "$NAMESPACE" "$1"
+  fi
+}
+
+# _scn_log_pod <what> <namespace> <app-name> <label> <since>: the one pod
+# (labelled app.kubernetes.io/name=<app-name>), running since before
+# <since>; prints nothing (logging why, as <what>) when its log may not
+# cover <since>: not exactly one running pod, or a container started after
+# it (a restart loses log lines). <label> names it in messages.
+_scn_log_pod() {
+  local what="$1" pns="$2" app="$3" label="$4" since="$5" pods pod started
+  pods="$(kubectl --context "$_SCN_CTX" get pods -n "$pns" -l "app.kubernetes.io/name=$app" -o json)" ||
+    die "cannot list $label's pods in namespace $pns (context $_SCN_CTX)"
   pod="$(jq -r 'if (.items | length) == 1 then .items[0].metadata.name else "" end' <<<"$pods")" ||
-    die "cannot read the provider stand-in's pods"
+    die "cannot read $label's pods"
   started="$(jq -r '.items[0].status.containerStatuses[0].state.running.startedAt // ""' <<<"$pods")" ||
-    die "cannot read the provider stand-in's pods"
+    die "cannot read $label's pods"
   if [ -z "$pod" ] || [ -z "$started" ]; then
-    log "$what: uncovered: the provider stand-in does not have exactly one running pod in $pns"
+    log "$what: uncovered: $label does not have exactly one running pod in $pns"
     return 0
   fi
   if [[ "$started" > "$since" ]]; then
@@ -174,7 +197,7 @@ provider_saw() {
   _scn_since_check provider_saw "$since"
   pns="$NAMESPACE$OWN_PROVIDER_NS_SUFFIX"
   port="$(_scn_port provider)" || exit 1
-  pod="$(_scn_provider_pod "provider_saw $rid" "$since")" || exit 1
+  pod="$(_scn_log_pod "provider_saw $rid" "$pns" "$SCN_PROVIDER_SERVICE" "the provider stand-in" "$since")" || exit 1
   if [ -z "$pod" ]; then echo uncovered; return 0; fi
   marker="$rid-marker"
   body="$(_scn_chat_json "provider stand-in marker" 1 false)" || exit 1
@@ -210,18 +233,30 @@ provider_marker_id() {
   printf 'kpg-mark-%s-%s\n' "$r" "$label"
 }
 
-provider_mark() {
-  local id="${1:-}" port body
-  [ "$#" -eq 1 ] || die "usage: provider_mark <marker-id>"
-  _scn_id_check provider_mark "$id"
-  port="$(_scn_port provider)" || exit 1
-  body="$(_scn_chat_json "provider stand-in marker" 1 false)" || exit 1
+# _scn_mark <what> <simulator> <label> <marker-id>: one marker request
+# straight to the simulator's Service; returns 1 (logging it) if it failed.
+_scn_mark() {
+  local what="$1" sim="$2" label="$3" id="$4" port body
+  _scn_id_check "$what" "$id"
+  port="$(_scn_port "$sim")" || exit 1
+  body="$(_scn_chat_json "$label marker" 1 false)" || exit 1
   if ! curl -sf --max-time "$SCN_REQUEST_MAX_SECONDS" -H 'content-type: application/json' -H "x-request-id: $id" \
     "http://127.0.0.1:$port/v1/chat/completions" -d "$body" > /dev/null; then
-    log "provider_mark: the marker request $id to the provider stand-in's Service failed"
+    log "$what: the marker request $id to $label's Service failed"
     return 1
   fi
-  log "provider_mark: sent the marker $id straight to the provider stand-in's Service"
+  log "$what: sent the marker $id straight to $label's Service"
+}
+
+provider_mark() {
+  [ "$#" -eq 1 ] || die "usage: provider_mark <marker-id>"
+  _scn_mark provider_mark provider "the provider stand-in" "$1"
+}
+
+sim_mark() {
+  [ "$#" -eq 2 ] || die "usage: sim_mark <simulator> <marker-id>"
+  _scn_sim "$1"
+  _scn_mark sim_mark "$1" "$1" "$2"
 }
 
 # _scn_log_line <log-text> <id>: the number of the first line with
@@ -231,16 +266,20 @@ _scn_log_line() {
     END { if (!f) print 0 }' <<<"$1"
 }
 
-provider_bracket() {
-  local rid="${1:-}" before="${2:-}" after="${3:-}" since="${4:-}" pns pod logs lb la lr what
-  [ "$#" -eq 4 ] || die "usage: provider_bracket <request-id> <before-marker> <after-marker> <since: YYYY-MM-DDTHH:MM:SSZ>"
-  _scn_id_check provider_bracket "$rid"; _scn_id_check provider_bracket "$before"; _scn_id_check provider_bracket "$after"
-  _scn_since_check provider_bracket "$since"
+# _scn_bracket <fn> <simulator> <request-id> <before> <after> <since>:
+# provider_bracket and sim_bracket, for the simulator _scn_log_target names.
+_scn_bracket() {
+  local fn="$1" sim="$2" rid="$3" before="$4" after="$5" since="$6" target pns app label pod logs lb la lr what
+  _scn_id_check "$fn" "$rid"; _scn_id_check "$fn" "$before"; _scn_id_check "$fn" "$after"
+  _scn_since_check "$fn" "$since"
   [ "$rid" != "$before" ] && [ "$rid" != "$after" ] && [ "$before" != "$after" ] ||
-    die "provider_bracket: the request id and the two markers must all differ"
-  what="provider_bracket $rid"
-  pns="$NAMESPACE$OWN_PROVIDER_NS_SUFFIX"
-  pod="$(_scn_provider_pod "$what" "$since")" || exit 1
+    die "$fn: the request id and the two markers must all differ"
+  target="$(_scn_log_target "$sim")" || exit 1
+  read -r pns app <<<"$target"
+  label="$sim"
+  if [ "$sim" = provider ]; then label="the provider stand-in"; fi
+  what="$fn $rid"
+  pod="$(_scn_log_pod "$what" "$pns" "$app" "$label" "$since")" || exit 1
   if [ -z "$pod" ]; then echo uncovered; return 0; fi
   sleep "$SCN_PROVIDER_LOG_SECONDS"
   if ! logs="$(kubectl --context "$_SCN_CTX" logs -n "$pns" "pod/$pod" --since-time="$since")"; then
@@ -260,6 +299,16 @@ provider_bracket() {
     log "$what: uncovered: $pod's log since $since does not hold $before and then $after (lines $lb and $la; 0 is missing), so it cannot show absence"
     echo uncovered
   fi
+}
+
+provider_bracket() {
+  [ "$#" -eq 4 ] || die "usage: provider_bracket <request-id> <before-marker> <after-marker> <since: YYYY-MM-DDTHH:MM:SSZ>"
+  _scn_bracket provider_bracket provider "$@"
+}
+
+sim_bracket() {
+  [ "$#" -eq 5 ] || die "usage: sim_bracket <simulator> <request-id> <before-marker> <after-marker> <since: YYYY-MM-DDTHH:MM:SSZ>"
+  _scn_bracket sim_bracket "$@"
 }
 
 decision_outcomes() {
