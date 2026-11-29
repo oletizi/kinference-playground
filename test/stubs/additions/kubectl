@@ -13,9 +13,10 @@
 #                     InferencePool the flow-style lines under destinations:),
 #                     and prints kubectl's "<kind>.<group>/<name>" lines
 #   get <res> <name> [-n <ns>] [--ignore-not-found] -o json|name
-#                     the stored object; a worker set reports Ready, a pool
-#                     Accepted, and ResolvedRefs only when every worker set it
-#                     names exists
+#                     the stored object with its conditions (with_status);
+#                     while STUB_STATE's "stale" map holds a count above 0
+#                     for its key, a JSON read reports the conditions at the
+#                     previous generation and takes 1 off the count
 #   get pods -n <ns> -l app.kubernetes.io/name=<n> -o json
 #                     one pod while deployment <n> exists; after it is deleted,
 #                     still one (terminating) pod for STUB_POD_LINGER reads
@@ -23,6 +24,7 @@
 #                     add, remove and test operations
 #   delete <res> <name> -n <ns> ...
 #   wait --for=condition=<c> <res>/<name> -n <ns> ...
+#                     a condition the object does not report is Unknown
 #   rollout status deployment/<name> -n <ns> ...
 # for the resource types the playground's manifests hold. Anything else
 # (server-side applies, CRD listings, types it does not store) is answered
@@ -74,17 +76,25 @@ opt() {
 }
 has() { local a; for a in "${args[@]}"; do [ "$a" = "$1" ] && return 0; done; return 1; }
 
-# with_status: an object on stdin with its computed conditions.
+# with_status [lag]: an object on stdin with metadata.generation (1 if
+# unset) and its computed conditions, each with observedGeneration: the
+# generation minus <lag> (default 0; a stale controller). A worker set,
+# provider and gateway report Ready (Programmed for the gateway), a pool
+# Accepted, and ResolvedRefs only when every worker set it names exists.
 with_status() {
-  jq -c --slurpfile s "$STATE" '. as $o
+  jq -c --slurpfile s "$STATE" --argjson lag "${1:-0}" '. as $o
     | ($s[0].objects) as $all
-    | if .kind == "InferenceWorkerSet" then .status = {conditions: [{type: "Ready", status: "True"}]}
+    | .metadata.generation = (.metadata.generation // 1)
+    | (.metadata.generation - $lag) as $og
+    | def c($t; $v): {type: $t, status: $v, observedGeneration: $og};
+      if .kind == "InferenceWorkerSet" or .kind == "InferenceProvider" then .status = {conditions: [c("Ready"; "True")]}
+      elif .kind == "Gateway" then .status = {conditions: [c("Programmed"; "True")]}
       elif .kind == "InferencePool" then
         ([.spec.destinations[]? | select(.kind == "InferenceWorkerSet")
           | "inferenceworkersets.kinference.buoyant.io/\($o.metadata.namespace)/\(.name)"
           | $all[.] != null] | all) as $ok
-        | .status = {conditions: [{type: "Accepted", status: "True"},
-            {type: "ResolvedRefs", status: (if $ok then "True" else "False" end)}]}
+        | .status = {conditions: [c("Accepted"; "True"),
+            c("ResolvedRefs"; (if $ok then "True" else "False" end))]}
       else . end'
 }
 
@@ -142,9 +152,12 @@ yaml_objects() {
   done
 }
 
-put() { # put <key> <object-json>
+put() { # put <key> <object-json>: store it; a changed spec bumps metadata.generation.
   local tmp="$STATE.tmp"
-  jq -c --arg k "$1" --argjson o "$2" '.objects[$k] = $o' "$STATE" > "$tmp" && mv "$tmp" "$STATE"
+  jq -c --arg k "$1" --argjson o "$2" '.objects[$k] as $old
+    | ($old.metadata.generation // 0) as $g
+    | .objects[$k] = ($o | .metadata.generation =
+        (if $old != null and $old.spec == $o.spec then $g else $g + 1 end))' "$STATE" > "$tmp" && mv "$tmp" "$STATE"
 }
 
 verb="${args[0]:-}"
@@ -196,7 +209,14 @@ case "$verb" in
     fi
     case "$(opt -o)" in
       name) kname "$o" ;;
-      json) with_status <<<"$o" ;;
+      json)
+        lag=0
+        left="$(jq -r --arg k "$res/$ns/$name" '.stale[$k] // 0' "$STATE")"
+        if [ "$left" -gt 0 ]; then
+          lag=1
+          jq -c --arg k "$res/$ns/$name" '.stale[$k] -= 1' "$STATE" > "$STATE.tmp" && mv "$STATE.tmp" "$STATE"
+        fi
+        with_status "$lag" <<<"$o" ;;
       *) echo "stub: unsupported output for get" >&2; exit 1 ;;
     esac
     exit 0 ;;
@@ -209,6 +229,7 @@ case "$verb" in
     out="$(jq -c --arg k "$res/$ns/$name" --argjson p "$p" '
       def path_of: ltrimstr("/") | split("/") | map(if test("^[0-9]+$") then tonumber else . end);
       if .objects[$k] == null then error("not found") else . end
+      | .objects[$k].metadata.generation = ((.objects[$k].metadata.generation // 1) + 1)
       | .objects[$k] = (reduce $p[] as $op (.objects[$k];
           ($op.path | path_of) as $pa
           | if $op.op == "add" then
@@ -240,7 +261,7 @@ case "$verb" in
     [ -n "$o" ] || delegate "$@"
     logcall "$*"
     cond="${args[1]#--for=condition=}"
-    s="$(with_status <<<"$o" | jq -r --arg c "$cond" '[.status.conditions[]? | select(.type == $c) | .status][0] // "True"')"
+    s="$(with_status <<<"$o" | jq -r --arg c "$cond" '[.status.conditions[]? | select(.type == $c) | .status][0] // "Unknown"')"
     [ "$s" = True ] && exit 0
     echo "error: timed out waiting for the condition on $target" >&2
     exit 1 ;;

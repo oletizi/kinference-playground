@@ -37,8 +37,14 @@ load additions_helpers
   assert_log "patch inferencepools.kinference.buoyant.io inference-pool -n kpg --type json -p .*\"op\":\"add\",\"path\":\"/spec/destinations/-\""
   assert_eq 0 "$(grep -c 'kind: InferencePool$' "$STUB_CALL_LOG.stdin" || true)"
   assert_log "rollout status deployment/alias-x -n kpg"
-  assert_log "wait --for=condition=Ready $IWS/alias-y -n kpg"
-  assert_log "wait --for=condition=ResolvedRefs inferencepools.kinference.buoyant.io/inference-pool -n kpg"
+  # The waits read each object after the patch (its condition at its current
+  # generation), not kubectl wait --for=condition alone.
+  local patched
+  patched="$(grep -n 'patch inferencepools' "$STUB_CALL_LOG" | cut -d: -f1)"
+  [ "$(grep -n "get $IWS alias-y -n kpg --ignore-not-found -o json" "$STUB_CALL_LOG" | tail -n 1 | cut -d: -f1)" -gt "$patched" ]
+  [ "$(grep -n 'get inferencepools.kinference.buoyant.io inference-pool -n kpg --ignore-not-found -o json' "$STUB_CALL_LOG" | tail -n 1 | cut -d: -f1)" -gt "$patched" ]
+  assert_output_has "inferencepools.kinference.buoyant.io/inference-pool: ResolvedRefs (generation 3)"
+  refute_log "wait --for=condition"
   add "additions_destinations ctx-a"
   assert_status 0
   assert_eq "$(printf '%s\n' pool-destination/model-aliases/alias-x pool-destination/model-aliases/alias-y)" "$output"
@@ -224,4 +230,84 @@ all_gwapi_crds() {
   run just --justfile "$REPO_ROOT/demos/routing-policy/Justfile" --working-directory "$REPO_ROOT/demos/routing-policy" additions-remove
   assert_status 0
   assert_output_has "routing-policy has no additions"
+}
+
+@test "a pool ResolvedRefs at an older generation does not satisfy the install's wait" {
+  base_cluster
+  stale "$POOL_KEY" 1000
+  add "INSTALL_WAIT_SECONDS=0 additions_install ctx-a '$CHEAPER'"
+  assert_status 1
+  assert_output_has "inference-pool"
+  assert_output_has "ResolvedRefs"
+  assert_output_has "observedGeneration 2"
+  assert_output_has "generation 3"
+}
+
+@test "a pool ResolvedRefs that reaches the current generation satisfies the install's wait" {
+  base_cluster
+  add "additions_install ctx-a '$CHEAPER'"
+  assert_status 0
+  add "additions_remove ctx-a '$CHEAPER'"
+  assert_status 0
+  : > "$STUB_CALL_LOG"
+  # Two reads before the patch, then two stale reads in the wait, then current.
+  stale "$POOL_KEY" 4
+  add "additions_install ctx-a '$CHEAPER'"
+  assert_status 0
+  assert_eq 5 "$(json_reads inferencepools.kinference.buoyant.io inference-pool)"
+}
+
+@test "a worker set Ready at an older generation does not satisfy the install's wait or additions present" {
+  base_cluster
+  # small-a's worker set is created at generation 1 and reported at 0.
+  stale "$IWS/kpg/small-a" 1000
+  add "INSTALL_WAIT_SECONDS=0 additions_install ctx-a '$CHEAPER'"
+  assert_status 1
+  assert_output_has "$IWS/small-a"
+  assert_output_has "Ready"
+  assert_output_has "observedGeneration 0"
+  assert_output_has "generation 1"
+  add "additions_present ctx-a '$CHEAPER'"
+  assert_status 1
+  assert_output_has "worker set small-a: Ready is True at observedGeneration 0, but the worker set is at generation 1"
+  stale "$IWS/kpg/small-a" 0
+  add "additions_present ctx-a '$CHEAPER'"
+  assert_status 0
+}
+
+@test "additions present needs the pool's ResolvedRefs at the current generation" {
+  base_cluster
+  add "additions_install ctx-a '$ALIASES'"
+  assert_status 0
+  stale "$POOL_KEY" 1000
+  add "additions_present ctx-a '$ALIASES'"
+  assert_status 1
+  assert_output_has "pool inference-pool: ResolvedRefs is True at observedGeneration 2, but the pool is at generation 3"
+  stale "$POOL_KEY" 0
+  add "additions_present ctx-a '$ALIASES'"
+  assert_status 0
+}
+
+@test "a pool ResolvedRefs at an older generation does not satisfy the removal's wait" {
+  base_cluster
+  add "additions_install ctx-a '$CHEAPER'"
+  assert_status 0
+  stale "$POOL_KEY" 1000
+  add "INSTALL_WAIT_SECONDS=0 additions_remove ctx-a '$CHEAPER'"
+  assert_status 1
+  assert_output_has "ResolvedRefs"
+  assert_output_has "observedGeneration 3"
+  assert_output_has "generation 4"
+  # Nothing past the pool patch was removed.
+  live deployments.apps/kpg/small-a
+}
+
+@test "additions remove copes with a pool that lists no destinations" {
+  base_cluster
+  add "additions_install ctx-a '$CHEAPER'"
+  assert_status 0
+  put_object "$POOL_KEY" '{"apiVersion":"kinference.buoyant.io/v1alpha1","kind":"InferencePool","metadata":{"name":"inference-pool","namespace":"kpg","generation":5},"spec":{}}'
+  add "additions_remove ctx-a '$CHEAPER'"
+  assert_status 0
+  dead deployments.apps/kpg/small-a
 }

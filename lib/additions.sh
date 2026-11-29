@@ -11,7 +11,7 @@
 #       append each worker set it adds to the pool's spec.destinations with a
 #       JSON patch, recorded as pool-destination/<demo>/<workerset>; then
 #       wait for the rollouts, the worker sets' Ready and the pool's
-#       ResolvedRefs. Before changing anything it dies, naming them, if an
+#       ResolvedRefs, each at the object's current generation (see below). Before changing anything it dies, naming them, if an
 #       object exists unrecorded, is recorded by the base install or another
 #       demo, or a worker set is already a destination no record accounts for.
 #       Rerunning it changes nothing.
@@ -26,7 +26,8 @@
 #       exit 0 only when every object the demo's additions/ renders is live
 #       and recorded under its tag, each of its worker sets is a destination
 #       of the pool exactly once and recorded as one, the worker sets are
-#       Ready and the pool is ResolvedRefs. Otherwise prints what is missing,
+#       Ready and the pool is ResolvedRefs, each at its current generation.
+#       Otherwise prints what is missing,
 #       one item per line on stderr, and returns 1.
 #   additions_destinations <ctx>
 #       print every recorded pool-destination/<demo>/<workerset> entry, in
@@ -34,7 +35,12 @@
 #
 # Additions templates hold only objects in NAMESPACE. A Deployment's pods
 # carry app.kubernetes.io/name=<deployment name>, as base/manifests/copy.yaml.tmpl's do.
-# Every wait is bounded by INSTALL_WAIT_SECONDS (default 300).
+# Every wait is bounded by INSTALL_WAIT_SECONDS (default 300). A condition
+# counts only when it is True and its observedGeneration equals the object's
+# metadata.generation, read after the change: the pool's ResolvedRefs is
+# already True before a patch, so a True from the generation before says
+# nothing about the new destinations (Kinference alpha.8 states
+# observedGeneration on each condition of the pool and the worker sets).
 #
 # For the base install (lib/install.sh):
 #   _add_base_pool_check <ctx>   die naming any live pool destination that is
@@ -140,13 +146,49 @@ _add_dest_count() {
     die "cannot read the destinations of pool $ADD_POOL"
 }
 
-# _add_condition <ctx> <res> <name> <condition>: the condition's status.
+# _add_condition <ctx> <res> <name> <condition>: "absent" if the object
+# does not exist, else "<status> <observedGeneration> <generation>": the
+# condition's status ("not-reported" if it has none), the generation it was
+# observed at ("none" if not stated) and the object's metadata.generation.
 _add_condition() {
   local json
   json="$(kubectl --context "$1" get "$2" "$3" -n "$NAMESPACE" --ignore-not-found -o json)" ||
     die "cannot read $2/$3 in namespace $NAMESPACE (context $1)"
   [ -n "$json" ] || { echo absent; return 0; }
-  jq -r --arg c "$4" '[.status.conditions[]? | select(.type == $c) | .status][0] // "not reported"' <<<"$json"
+  jq -r --arg c "$4" '([.status.conditions[]? | select(.type == $c)][0] // {}) as $x
+    | "\($x.status // "not-reported") \($x.observedGeneration // "none") \(.metadata.generation // "none")"' <<<"$json" ||
+    die "cannot read the conditions of $2/$3 in namespace $NAMESPACE"
+}
+
+# _add_stale <noun> <condition> <state>: nothing when <state> (from
+# _add_condition) is True at the object's current generation; else why not.
+# A condition is current only when its observedGeneration equals the
+# object's metadata.generation: after a change, a True condition from
+# before it says nothing about the change.
+_add_stale() {
+  local st og g
+  read -r st og g <<<"$3"
+  if [ "$st" = absent ]; then echo "$2 cannot be read: not found"; return 0; fi
+  if [ "$st" = True ] && [ "$og" != none ] && [ "$og" = "$g" ]; then return 0; fi
+  echo "$2 is $st at observedGeneration $og, but the $1 is at generation $g"
+}
+
+# _add_wait_current <ctx> <res> <name> <condition> <noun>: wait, bounded by
+# INSTALL_WAIT_SECONDS, until the condition is True at the object's current
+# generation (read fresh each time, so a change made just before counts);
+# die naming the object, its generation and the observed generation.
+_add_wait_current() {
+  local t end state why
+  t="$(_inst_timeout)"; end=$((SECONDS + t))
+  while :; do
+    state="$(_add_condition "$1" "$2" "$3" "$4")" || exit 1
+    why="$(_add_stale "$5" "$4" "$state")"
+    if [ -z "$why" ]; then log "$2/$3: $4 (generation ${state##* })"; return 0; fi
+    if [ "$SECONDS" -ge "$end" ]; then
+      die "$2/$3 in namespace $NAMESPACE did not report $4 at its current generation within ${t}s: $why (context $1); see: kubectl --context $1 -n $NAMESPACE get $2 $3 -o yaml"
+    fi
+    sleep "$ADDITIONS_POLL_SECONDS"
+  done
 }
 
 additions_install() {
@@ -210,8 +252,8 @@ additions_install() {
   fi
 
   for e in ${deps[@]+"${deps[@]}"}; do _inst_rollout "$ctx" "$NAMESPACE" "$e"; done
-  for ws in ${wss[@]+"${wss[@]}"}; do _inst_wait "$ctx" "$NAMESPACE" "$ADD_IWS_RES/$ws" Ready; done
-  _inst_wait "$ctx" "$NAMESPACE" "$ADD_POOL_RES/$ADD_POOL" ResolvedRefs
+  for ws in ${wss[@]+"${wss[@]}"}; do _add_wait_current "$ctx" "$ADD_IWS_RES" "$ws" Ready "worker set"; done
+  _add_wait_current "$ctx" "$ADD_POOL_RES" "$ADD_POOL" ResolvedRefs pool
   log "installed $demo's additions (context $ctx, namespace $NAMESPACE)"
 }
 
@@ -253,7 +295,7 @@ additions_remove() {
   if [ "${#dests[@]}" -gt 0 ]; then
     pool="$(_add_pool "$ctx")" || exit 1
     if [ -n "$pool" ]; then
-      patch="$(jq -c --arg ns "$NAMESPACE" --args '[.spec.destinations | to_entries[]
+      patch="$(jq -c --arg ns "$NAMESPACE" --args '[(.spec.destinations // []) | to_entries[]
         | select(.value.kind == "InferenceWorkerSet" and ((.value.namespace // $ns) == $ns)
             and (.value.name as $n | any($ARGS.positional[]; . == $n)))]
         | sort_by(-.key)
@@ -265,7 +307,7 @@ additions_remove() {
         kubectl --context "$ctx" patch "$ADD_POOL_RES" "$ADD_POOL" -n "$NAMESPACE" --type json -p "$patch" > /dev/null ||
           die "cannot remove $demo's worker sets from pool $ADD_POOL's destinations (context $ctx); nothing else was removed"
         log "removed from pool $ADD_POOL's destinations: ${dests[*]}"
-        _inst_wait "$ctx" "$NAMESPACE" "$ADD_POOL_RES/$ADD_POOL" ResolvedRefs
+        _add_wait_current "$ctx" "$ADD_POOL_RES" "$ADD_POOL" ResolvedRefs pool
       fi
     fi
     for i in "${!dests[@]}"; do dests[i]="pool-destination/$demo/${dests[i]}"; done
@@ -287,7 +329,7 @@ additions_remove() {
 }
 
 additions_present() {
-  local ctx="${1:-}" dir="${2:-}" demo PROVIDER_NAMESPACE all pool e ws n s missing=()
+  local ctx="${1:-}" dir="${2:-}" demo PROVIDER_NAMESPACE all pool e ws n s why missing=()
   [ "$#" -eq 2 ] || die "usage: additions_present <kube-context> <demo-dir>"
   _add_need "$ctx"
   # shellcheck disable=SC2034 # read by _inst_render, through _add_all_entries
@@ -311,14 +353,19 @@ additions_present() {
       if [ "$n" = 0 ]; then missing+=("worker set $ws: not a destination of pool $ADD_POOL")
       elif [ "$n" -gt 1 ]; then missing+=("worker set $ws: a destination of pool $ADD_POOL $n times, not once"); fi
     fi
+    # An absent worker set is already named above ("not in the cluster").
     s="$(_add_condition "$ctx" "$ADD_IWS_RES" "$ws" Ready)" || exit 1
-    [ "$s" = True ] || [ "$s" = absent ] || missing+=("worker set $ws: Ready is $s")
+    if [ "$s" != absent ]; then
+      why="$(_add_stale "worker set" Ready "$s")"
+      [ -z "$why" ] || missing+=("worker set $ws: $why")
+    fi
   done <<<"$all"
   if [ -z "$pool" ]; then
     missing+=("pool $ADD_POOL: not found in namespace $NAMESPACE")
   else
     s="$(_add_condition "$ctx" "$ADD_POOL_RES" "$ADD_POOL" ResolvedRefs)" || exit 1
-    [ "$s" = True ] || missing+=("pool $ADD_POOL: ResolvedRefs is $s")
+    why="$(_add_stale pool ResolvedRefs "$s")"
+    [ -z "$why" ] || missing+=("pool $ADD_POOL: $why")
   fi
   [ "${#missing[@]}" -eq 0 ] && return 0
   for e in "${missing[@]}"; do printf '%s\n' "$e" >&2; done

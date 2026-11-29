@@ -45,7 +45,7 @@ record_cm() {
 pool_with() {
   put_object inferencepools.kinference.buoyant.io/kpg/inference-pool "$(printf '%s\n' "$@" | jq -sc '
     {apiVersion: "kinference.buoyant.io/v1alpha1", kind: "InferencePool",
-     metadata: {name: "inference-pool", namespace: "kpg"}, spec: {destinations: .}}')"
+     metadata: {name: "inference-pool", namespace: "kpg", generation: 2}, spec: {destinations: .}}')"
 }
 
 BASE_DESTS=('{"kind":"InferenceWorkerSet","name":"copy-a"}' '{"kind":"InferenceWorkerSet","name":"copy-b"}'
@@ -96,3 +96,15 @@ lacks_line() {
   grep -Fxq -- "$1" <<<"$2" || return 0
   printf 'did not expect the line: %s\nin:\n%s\n' "$1" "$2" >&2; return 1
 }
+
+POOL_KEY=inferencepools.kinference.buoyant.io/kpg/inference-pool
+
+# stale <key> <n>: the next <n> JSON reads of the object report its
+# conditions at the generation before its current one.
+stale() {
+  jq -c --arg k "$1" --argjson n "$2" '.stale[$k] = $n' "$STUB_STATE" > "$STUB_STATE.tmp" &&
+    mv "$STUB_STATE.tmp" "$STUB_STATE"
+}
+
+# json_reads <res> <name>: how many times the object was read as JSON.
+json_reads() { grep -c -- "get $1 $2 -n kpg --ignore-not-found -o json" "$STUB_CALL_LOG" || true; }
