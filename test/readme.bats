@@ -17,7 +17,7 @@ kubeconfig_paths() {
 }
 
 @test "the demo README states the example config's VM sizes" {
-  local example="$REPO_ROOT/demos/routing-policy/config.example.env" key value
+  local example="$REPO_ROOT/base/config.example.env" key value
   for key in VM_CPUS VM_MEMORY VM_DISK; do
     value="$(grep "^$key=" "$example" | cut -d= -f2-)"
     [ -n "$value" ] || { echo "no $key= in $example" >&2; return 1; }
@@ -30,7 +30,7 @@ kubeconfig_paths() {
   local p
   for p in $(kubeconfig_paths); do
     case "$p" in
-      demos/routing-policy/.state/*) ;;
+      .state/*) ;;
       *) printf 'KUBECONFIG=%s is not relative to the repository root\n' "$p" >&2; return 1 ;;
     esac
   done

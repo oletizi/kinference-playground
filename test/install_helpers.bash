@@ -13,8 +13,8 @@ GWAPI_DIFF='diff --server-side --field-manager=kinference-playground -f -'
 setup_install() {
   DEMO="$WORK/demo"
   mkdir -p "$DEMO"
-  ln -s "$REPO_ROOT/demos/routing-policy/manifests" "$DEMO/manifests"
-  ln -s "$REPO_ROOT/demos/routing-policy/values" "$DEMO/values"
+  ln -s "$REPO_ROOT/base/manifests" "$DEMO/manifests"
+  ln -s "$REPO_ROOT/base/values" "$DEMO/values"
   cat > "$DEMO/pins.env" <<EOF
 KINFERENCE_VERSION=9.9.9-k
 KINFERENCE_CHART_REPO=oci://example.invalid/kin

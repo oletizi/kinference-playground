@@ -17,10 +17,10 @@ GEN_DIR="site/src/content/docs/demos/routing-policy"
   assert_output_has 'NODE_VERSION = "22"' || return 1
 }
 
-@test "netlify.toml rebuilds on site or demos changes" {
+@test "netlify.toml rebuilds on site, demos or base changes" {
   run cat "$NETLIFY_TOML"
   assert_status 0 || return 1
-  assert_output_has "ignore = \"git diff --quiet \$CACHED_COMMIT_REF \$COMMIT_REF -- ':(top)site' ':(top)demos'\"" || return 1
+  assert_output_has "ignore = \"git diff --quiet \$CACHED_COMMIT_REF \$COMMIT_REF -- ':(top)site' ':(top)demos' ':(top)base'\"" || return 1
 }
 
 @test "site/package.json requires Node 22.23.4 or newer" {

@@ -1,13 +1,15 @@
 /**
  * sync-docs: the routing-policy demo's docs have one source of truth, the files
- * under demos/routing-policy/. This regenerates the site pages from them so the
- * site never drifts from what a reader runs:
+ * under demos/routing-policy/ and the shared pins in base/pins.env. This
+ * regenerates the site pages from them so the site never drifts from what a
+ * reader runs:
  *   README.md           -> walkthrough.md
  *   PRODUCTION-NOTES.md -> production-notes.md
- *   pins.env            -> the version table in reference.md (from a template)
+ *   base/pins.env       -> the version table in reference.md (from a template)
  *   policies/example-policy.yaml -> the policy in concepts.md (from a template)
  * Generated pages are git-ignored. Runs as the predev/prebuild npm hooks.
- * SYNC_DEMO_DIR overrides the demo directory (used by the tests).
+ * SYNC_DEMO_DIR overrides the demo directory and SYNC_BASE_DIR the base
+ * directory (used by the tests).
  */
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -19,6 +21,7 @@ const siteRoot = join(here, '..');
 const repoRoot = join(siteRoot, '..');
 const slug = 'routing-policy';
 const demoDir = process.env.SYNC_DEMO_DIR || join(repoRoot, 'demos', slug);
+const baseDir = process.env.SYNC_BASE_DIR || join(repoRoot, 'base');
 const outDir = join(siteRoot, 'src', 'content', 'docs', 'demos', slug);
 const templateDir = join(siteRoot, 'src', 'templates');
 const ghBase = 'https://github.com/oletizi/kinference-playground/blob/main';
@@ -45,7 +48,7 @@ const TEMPLATES = [
 		template: 'routing-policy-reference.md',
 		dest: 'reference.md',
 		marker: '<!-- pins -->',
-		content: () => pinsTable(parsePins(read(join(demoDir, 'pins.env')))),
+		content: () => pinsTable(parsePins(read(join(baseDir, 'pins.env')))),
 	},
 	{
 		template: 'routing-policy-concepts.md',

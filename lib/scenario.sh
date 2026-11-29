@@ -96,7 +96,7 @@ source "$_SCN_LIB/ownership.sh"
 : "${SCN_HTTP_MAX_SECONDS:=10}"
 : "${SCN_FORWARD_READY_SECONDS:=15}"
 
-# Names and ports from demos/routing-policy/manifests and values.
+# Names and ports from base/manifests and base/values.
 SCN_GATEWAY_SERVICE=kinference-gw-gatewayd
 SCN_GATEWAY_PORT=8080
 SCN_COPIES=(copy-a copy-b)

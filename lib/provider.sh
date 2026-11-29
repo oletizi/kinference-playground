@@ -17,9 +17,11 @@
 # kubeconfig is written only to .state/kubeconfig, with a context named
 # kinference-playground; ~/.kube/config is never read or written.
 #
-# Paths: the demo directory is PROVIDER_DEMO_DIR, else the current directory
-# (the demo's Justfile runs from it). It holds cluster/ (install-k3s.sh,
-# lima.yaml.tmpl), pins.env (unless PINS_FILE is set) and .state/.
+# Paths: cluster/ (install-k3s.sh, lima.yaml.tmpl) and pins.env (unless
+# PINS_FILE is set) are in base/, and the state is in the root's .state/
+# (lib/paths.sh), which every demo shares. PROVIDER_DEMO_DIR, when set,
+# overrides both: it names one directory holding cluster/, pins.env and
+# .state/.
 
 PLAYGROUND_MARKER=kinference-playground
 PLAYGROUND_CONTEXT=kinference-playground
@@ -27,22 +29,26 @@ PLAYGROUND_CONTEXT=kinference-playground
 PROVIDER_API_PORT_BASE="${PROVIDER_API_PORT_BASE:-16443}"
 
 _PROVIDER_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/paths.sh
+source "$_PROVIDER_LIB/paths.sh"
 
-# _provider_demo_dir: print the demo directory; die if it has no cluster/.
+# _provider_demo_dir: print the directory holding cluster/ and pins.env
+# (base/, or PROVIDER_DEMO_DIR); die if it has no cluster/.
 _provider_demo_dir() {
-  local dir="${PROVIDER_DEMO_DIR:-$PWD}"
+  local dir="${PROVIDER_DEMO_DIR:-$(pg_base_dir)}"
   [ -f "$dir/cluster/install-k3s.sh" ] ||
-    die "$dir/cluster/install-k3s.sh not found; run this from a demo directory (just demo <name> cluster-up) or set PROVIDER_DEMO_DIR"
+    die "$dir/cluster/install-k3s.sh not found; the playground's base/ is incomplete, or PROVIDER_DEMO_DIR names the wrong directory"
   printf '%s\n' "$dir"
 }
 
-# _provider_state_dir: print the demo's .state directory. Callers capture it
-# (d="$(_provider_state_dir)" || exit 1) rather than nesting it in another
-# command's arguments, where its failure would be ignored.
+# _provider_state_dir: print the .state directory (the root's, or
+# PROVIDER_DEMO_DIR's). Callers capture it (d="$(_provider_state_dir)" ||
+# exit 1) rather than nesting it in another command's arguments, where its
+# failure would be ignored.
 _provider_state_dir() {
   local d
   d="$(_provider_demo_dir)" || exit 1
-  printf '%s/.state\n' "$d"
+  if [ -n "${PROVIDER_DEMO_DIR:-}" ]; then printf '%s/.state\n' "$d"; else pg_state_dir; fi
 }
 
 # _provider_pins: source pins.env and check the VM pins exist.

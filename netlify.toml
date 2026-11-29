@@ -6,12 +6,13 @@
   base = "site"
   command = "npm run build"
   publish = "dist"
-  # The demo docs live outside base (at demos/), and the prebuild step
-  # (sync-docs) pulls them into site/. With base="site", Netlify's default
-  # change detection watches only site/, so rebuild when either site/ or
-  # demos/ changed. ':(top)' makes the pathspecs repo-root-relative even though
+  # The demo docs live outside base (at demos/, with the shared pins in the
+  # playground's base/ directory), and the prebuild step (sync-docs) pulls
+  # them into site/. With base="site", Netlify's default change detection
+  # watches only site/, so rebuild when site/, demos/ or the playground's
+  # base/ changed. ':(top)' makes the pathspecs repo-root-relative even though
   # this runs from base. Exit 0 skips the build; non-zero builds.
-  ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- ':(top)site' ':(top)demos'"
+  ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- ':(top)site' ':(top)demos' ':(top)base'"
 
 [build.environment]
   # Astro 7.4 needs Node >=22.23.4; "22" resolves to the newest 22.x release.

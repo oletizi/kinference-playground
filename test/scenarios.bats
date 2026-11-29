@@ -25,7 +25,7 @@ demo() {
   DEMO="$WORK/demo"
   mkdir -p "$DEMO/.state/bin"
   ln -s "$REPO_ROOT/demos/routing-policy/policies" "$DEMO/policies"
-  ln -s "$REPO_ROOT/demos/routing-policy/pins.env" "$DEMO/pins.env"
+  ln -s "$REPO_ROOT/base/pins.env" "$DEMO/pins.env"
   printf 'PROVIDER=existing\nKUBE_CONTEXT=ctx-a\nGATEWAY_LOCAL_PORT=%s\nNAMESPACE=kpg\n' "$GW_PORT" > "$DEMO/config.local.env"
   printf '#!/usr/bin/env bash\nexec "%s" "$@"\n' "$REPO_ROOT/test/stubs/kinfctl" > "$DEMO/.state/bin/kinfctl"
   chmod +x "$DEMO/.state/bin/kinfctl"

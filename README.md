@@ -27,15 +27,18 @@ just demo routing-policy config         # run a demo target
 just test                               # run the test suite (needs bats, jq, kubectl and python3)
 ```
 
-Each demo is self-contained under `demos/<name>/` with its own README, which takes you
-from prerequisites through the cluster, the policy, the scenarios and cleanup. Local
-settings go in `config.local.env` and runtime state in `.state/`; both are git-ignored.
+Each demo lives under `demos/<name>/` with its own README, which takes you
+from prerequisites through the cluster, the policy, the scenarios and cleanup. The
+cluster setup every demo shares (the VM template, the manifests, the chart values, the
+pins and the example config) is in `base/`. Local settings go in `config.local.env` and
+runtime state in `.state/`, both at the top of the playground and shared by every demo,
+so a cluster made for one demo serves the others; both are git-ignored.
 
 Platforms: macOS arm64 (with Lima, or a remote libvirt host over SSH), Linux amd64 or
 arm64 (with libvirt, local or on a remote host over SSH), or any dedicated, disposable Kubernetes cluster you already have.
 Intel Macs are not supported, because `kinfctl` has no release for them.
 
-Versions are pinned in `demos/routing-policy/pins.env`; they are the versions the
+Versions are pinned in `base/pins.env`; they are the versions the
 playground was verified with.
 
 ## Docs site

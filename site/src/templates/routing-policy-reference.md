@@ -27,7 +27,7 @@ Policy file arguments are relative to `demos/routing-policy/`, for example
 
 ## Settings
 
-Settings live in `demos/routing-policy/config.local.env`, which `config` creates and git
+Settings live in `config.local.env` at the playground root, which `config` creates and git
 ignores. That file is the only source of values: environment variables with the same
 names are ignored.
 
@@ -49,7 +49,7 @@ were not tested.
 
 ## Pinned versions
 
-The playground was verified with these versions, pinned in `demos/routing-policy/pins.env`.
+The playground was verified with these versions, pinned in `base/pins.env`.
 A different version may behave differently. The file's sha256 checksums are left out here.
 
 <!-- pins -->

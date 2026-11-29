@@ -6,7 +6,7 @@
 #   kinfctl_install <dir>     download, verify and install kinfctl to <dir>/kinfctl
 #
 # prereqs_check needs PROVIDER and LIBVIRT_HOST, so the caller runs config_load first.
-# kinfctl_install reads the pins from PINS_FILE (default demos/routing-policy/pins.env).
+# kinfctl_install reads the pins from PINS_FILE (default base/pins.env).
 
 _PREREQS_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 KINFCTL_RELEASES_URL="https://github.com/Kinference-AI/kinference-releases/releases/download"
@@ -72,7 +72,7 @@ _sha256_of() {
 kinfctl_install() {
   local dest="${1:-}" pins platform var want url asset tmp got listed
   [ -n "$dest" ] || die "kinfctl_install: destination directory argument is required"
-  pins="${PINS_FILE:-$_PREREQS_ROOT/demos/routing-policy/pins.env}"
+  pins="${PINS_FILE:-$_PREREQS_ROOT/base/pins.env}"
   [ -f "$pins" ] || die "pins file not found: $pins"
   # shellcheck disable=SC1090
   source "$pins"

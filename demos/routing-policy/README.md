@@ -31,7 +31,7 @@ because that is where the demo's Justfile runs: write `policies/my-policy.yaml`,
 ## Pinned versions
 
 The playground was verified with these versions. They are pinned in
-[`pins.env`](pins.env), and a different version may behave differently.
+[`base/pins.env`](../../base/pins.env), and a different version may behave differently.
 
 | Component | Version |
 |-----------|---------|
@@ -91,10 +91,10 @@ as conflicts otherwise.
 ## 2. Configure
 
 ```bash
-just demo routing-policy config        # creates config.local.env from the example, then prints it
+just demo routing-policy config        # creates config.local.env at the top from the example, then prints it
 ```
 
-Edit `demos/routing-policy/config.local.env`. It is git-ignored, and it is the only
+Edit `config.local.env` at the top of the playground; every demo reads it. It is git-ignored, and it is the only
 source of values: environment variables with the same names are ignored. The file is
 sourced as shell, so quote values that contain spaces. A setting your provider uses
 must not be left as `CHANGE_ME`. In the example file that is only `KUBE_CONTEXT`, which
@@ -123,11 +123,11 @@ just demo routing-policy cluster-up
 
 For `lima` and `libvirt` this creates (or reuses) a VM running k3s at the pinned version,
 without Traefik or the service load balancer. The kubeconfig is written only to
-`demos/routing-policy/.state/kubeconfig`, with the context `kinference-playground`; your
+`.state/kubeconfig` at the top of the playground, with the context `kinference-playground`; your
 `~/.kube/config` is not touched. From the repository root:
 
 ```bash
-KUBECONFIG=demos/routing-policy/.state/kubeconfig kubectl --context kinference-playground get nodes
+KUBECONFIG=.state/kubeconfig kubectl --context kinference-playground get nodes
 ```
 
 - **lima** forwards only the Kubernetes API server, to a free local port from 16443 up.
@@ -495,9 +495,9 @@ as it should be: deleting a namespace deletes everything in it. The record is ke
 so after you deal with the listed objects you can run `uninstall` again.
 
 `cluster-down` deletes the VM and its kubeconfig. Other files stay in
-`demos/routing-policy/.state/`, among them what the playground downloaded (`kinfctl`
+`.state/`, among them what the playground downloaded (`kinfctl`
 and the Gateway API manifest, kept for the next run) and the pool objects the last
-`policy-check` read. To remove them too, delete `demos/routing-policy/.state/` after
+`policy-check` read. To remove them too, delete `.state/` after
 `cluster-down`. With `libvirt`, `.state/` also holds the VM's ssh key pair (`ssh/`) and
 cloud-init `user-data` and, for libvirt on this machine, the downloaded Ubuntu image
 (`images/`); deleting `.state/` removes them. A remote libvirt host keeps the image in

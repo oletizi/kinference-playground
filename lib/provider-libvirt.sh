@@ -128,7 +128,8 @@ libvirt_up() {
   else
     _lv_guest "$ip" sudo cat /etc/rancher/k3s/k3s.yaml </dev/null | _provider_write_kubeconfig "https://$ip:6443"
   fi
-  log "cluster ready: KUBECONFIG=$demo/.state/kubeconfig kubectl --context $PLAYGROUND_CONTEXT get nodes"
+  state="$(_provider_state_dir)" || exit 1
+  log "cluster ready: KUBECONFIG=$state/kubeconfig kubectl --context $PLAYGROUND_CONTEXT get nodes"
 }
 
 libvirt_down() {

@@ -1,2 +1,6 @@
+# The reader's settings and runtime state: config.local.env and .state/ at
+# the playground root, shared by every demo (lib/paths.sh). The patterns are
+# unanchored, so they also keep a copy left in a demo directory by the
+# earlier per-demo layout out of Git.
 config.local.env
 .state/

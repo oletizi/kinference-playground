@@ -31,13 +31,16 @@
 #                              in effect
 #   policy_in_effect <ctx> [name]  see lib/policy_effect.sh
 #
-# Paths: the demo directory is INSTALL_DEMO_DIR, else the current directory.
-# kinfctl is <demo>/.state/bin/kinfctl (just demo routing-policy prereqs).
-# <demo>/.state/applied-policy names the policy this checkout last applied;
+# Paths: the state is in the playground root's .state/ (lib/paths.sh), or
+# in INSTALL_DEMO_DIR/.state when that is set.
+# kinfctl is .state/bin/kinfctl (just demo routing-policy prereqs).
+# .state/applied-policy names the policy this checkout last applied;
 # it is only a hint (the pool's spec.policyRef is what is in effect), and
 # uninstall and cluster-down remove it.
 
 _POLICY_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/paths.sh
+source "$_POLICY_LIB/paths.sh"
 # shellcheck source=lib/ownership.sh
 source "$_POLICY_LIB/ownership.sh"
 # shellcheck source=lib/policy_effect.sh
@@ -55,7 +58,9 @@ POLICY_FIELD_MANAGER=kinference-playground-policy
 # namespace.
 POLICY_POOL_OBJECTS=inferencepools.kinference.buoyant.io,inferenceworkersets.kinference.buoyant.io,inferenceproviders.kinference.buoyant.io,referencegrants.gateway.networking.k8s.io
 
-_policy_demo_dir() { printf '%s\n' "${INSTALL_DEMO_DIR:-$PWD}"; }
+# _policy_demo_dir: print the directory whose .state/ the policy steps use:
+# the playground root, or INSTALL_DEMO_DIR.
+_policy_demo_dir() { printf '%s\n' "${INSTALL_DEMO_DIR:-$(pg_root)}"; }
 
 _policy_need_ns() {
   [ -n "${NAMESPACE:-}" ] || die "$1: NAMESPACE is not set; call config_load first"

@@ -10,6 +10,7 @@ import { transformDoc, parsePins, pinsTable, fillTemplate, fencedYaml } from './
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(here, '..', '..');
 const demoDir = join(repoRoot, 'demos', 'routing-policy');
+const baseDir = join(repoRoot, 'base');
 const GH = 'https://github.com/oletizi/kinference-playground/blob/main';
 
 const opts = {
@@ -114,7 +115,7 @@ test('strips quotes from pin values', () => {
 });
 
 test('keeps the comment above a pin', () => {
-	const pins = parsePins(readFileSync(join(demoDir, 'pins.env'), 'utf8'));
+	const pins = parsePins(readFileSync(join(baseDir, 'pins.env'), 'utf8'));
 	const gw = pins.find((p) => p.key === 'GATEWAY_CHART_VERSION');
 	assert.ok(gw, 'GATEWAY_CHART_VERSION parsed');
 	assert.ok(!gw.comment.includes('\n'), gw.comment);
@@ -123,7 +124,7 @@ test('keeps the comment above a pin', () => {
 });
 
 test('omits sha256 pins', () => {
-	const table = pinsTable(parsePins(readFileSync(join(demoDir, 'pins.env'), 'utf8')));
+	const table = pinsTable(parsePins(readFileSync(join(baseDir, 'pins.env'), 'utf8')));
 	assert.ok(!table.includes('GWAPI_STANDARD_INSTALL_SHA256'), table);
 	assert.match(table, /\| `KINFERENCE_VERSION` \| `0\.1\.0-alpha\.8` \|/);
 });

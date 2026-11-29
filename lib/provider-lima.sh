@@ -50,7 +50,7 @@ lima_up() {
   need limactl jq
   _provider_pins
   demo="$(_provider_demo_dir)" || exit 1
-  state="$demo/.state"
+  state="$(_provider_state_dir)" || exit 1
   info="$(_lima_instance)" || exit 1
   if [ -z "$info" ]; then
     mkdir -p "$state"
