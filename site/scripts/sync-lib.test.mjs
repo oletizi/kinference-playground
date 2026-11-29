@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, mkdtempSync } from 'node:fs';
+import { readFileSync, mkdtempSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,9 +17,19 @@ const opts = {
 	slug: 'routing-policy',
 	title: 'Walkthrough',
 	description: 'Every step of the demo.',
-	sitePageBySrc: { 'README.md': 'walkthrough', 'PRODUCTION-NOTES.md': 'production-notes' },
+	siteUrlByRepoPath: {
+		'demos/routing-policy/README.md': '/demos/routing-policy/walkthrough/',
+		'demos/routing-policy/PRODUCTION-NOTES.md': '/demos/routing-policy/production-notes/',
+	},
 	ghBase: GH,
 };
+
+/** demoDirs: every directory under demos/, the playground's demos. */
+function demoDirs() {
+	return readdirSync(join(repoRoot, 'demos'))
+		.filter((name) => statSync(join(repoRoot, 'demos', name)).isDirectory())
+		.sort();
+}
 
 test('strips the first H1 and prepends frontmatter', () => {
 	const out = transformDoc('# Routing policy with Kinference\n\nBody text.\n', opts);
@@ -75,6 +85,14 @@ test('rewrites a reference-style link definition', () => {
 test('rewrites an angle-bracket link target', () => {
 	const out = transformDoc('# T\n\n[x](<PRODUCTION-NOTES.md>)\n', opts);
 	assert.ok(out.includes('[x](</demos/routing-policy/production-notes/>)'), out);
+});
+
+test("rewrites a link to another demo's doc to that demo's page", () => {
+	const out = transformDoc('# T\n\nSee [pins](../routing-policy/README.md#pinned-versions).\n', {
+		...opts,
+		slug: 'provider-burst',
+	});
+	assert.ok(out.includes('[pins](/demos/routing-policy/walkthrough/#pinned-versions)'), out);
 });
 
 test('a relative link in raw HTML fails naming it', () => {
@@ -148,9 +166,30 @@ test('fencedYaml closes the fence when the file has no trailing newline', () => 
 test('missing source doc throws naming the path', () => {
 	const empty = mkdtempSync(join(tmpdir(), 'sync-empty-'));
 	const r = spawnSync(process.execPath, [join(here, 'sync-docs.mjs')], {
-		env: { ...process.env, SYNC_DEMO_DIR: empty },
+		env: { ...process.env, SYNC_DEMOS_DIR: empty, SYNC_OUT_DIR: mkdtempSync(join(tmpdir(), 'sync-out-')) },
 		encoding: 'utf8',
 	});
 	assert.notEqual(r.status, 0);
 	assert.match(r.stderr, /README\.md/);
+});
+
+test('DEMOS matches the demo directories', async () => {
+	const { DEMOS } = await import('./demos.mjs');
+	assert.deepEqual(DEMOS.map((d) => d.slug).sort(), demoDirs());
+});
+
+test('sync generates a walkthrough per demo', () => {
+	const out = mkdtempSync(join(tmpdir(), 'sync-out-'));
+	const r = spawnSync(process.execPath, [join(here, 'sync-docs.mjs')], {
+		env: { ...process.env, SYNC_OUT_DIR: out },
+		encoding: 'utf8',
+	});
+	assert.equal(r.status, 0, r.stderr);
+	for (const slug of demoDirs()) {
+		const walkthrough = join(out, slug, 'walkthrough.md');
+		assert.ok(existsSync(walkthrough), `no walkthrough for ${slug}`);
+		assert.ok(readFileSync(walkthrough, 'utf8').startsWith('---\ntitle: Walkthrough\n'), walkthrough);
+		const notes = existsSync(join(repoRoot, 'demos', slug, 'PRODUCTION-NOTES.md'));
+		assert.equal(existsSync(join(out, slug, 'production-notes.md')), notes, `${slug} production notes`);
+	}
 });

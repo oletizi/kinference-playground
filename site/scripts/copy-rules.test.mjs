@@ -51,7 +51,9 @@ test('site copy does not say the demo needs a k3s cluster', () => {
 
 test('every hand-written page exists', () => {
 	const pages = [
-		join(docsDir, 'demos', 'routing-policy', 'overview.md'),
+		...['routing-policy', 'provider-burst', 'model-aliases', 'batch-headroom', 'cheaper-model'].map((demo) =>
+			join(docsDir, 'demos', demo, 'overview.md'),
+		),
 		join(templateDir, 'routing-policy-concepts.md'),
 		join(templateDir, 'routing-policy-reference.md'),
 	];

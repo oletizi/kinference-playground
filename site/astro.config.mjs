@@ -28,7 +28,8 @@ export default defineConfig({
 					href: 'https://github.com/oletizi/kinference-playground',
 				},
 			],
-			// One group per demo; a new demo adds a group.
+			// One group per demo, in the landing page's order; a new demo adds a group
+			// (test/site_config.bats checks every directory under demos/ has one).
 			sidebar: [
 				{
 					label: 'Routing policy',
@@ -39,6 +40,26 @@ export default defineConfig({
 						'demos/routing-policy/reference',
 						'demos/routing-policy/production-notes',
 					],
+				},
+				{
+					label: 'Burst to a provider',
+					items: [
+						'demos/provider-burst/overview',
+						'demos/provider-burst/walkthrough',
+						'demos/provider-burst/production-notes',
+					],
+				},
+				{
+					label: 'Model aliases',
+					items: ['demos/model-aliases/overview', 'demos/model-aliases/walkthrough'],
+				},
+				{
+					label: 'Batch work where there is room',
+					items: ['demos/batch-headroom/overview', 'demos/batch-headroom/walkthrough'],
+				},
+				{
+					label: 'A smaller model for small requests',
+					items: ['demos/cheaper-model/overview', 'demos/cheaper-model/walkthrough'],
 				},
 			],
 		}),

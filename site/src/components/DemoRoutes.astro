@@ -5,13 +5,15 @@
  * The signature is the decision trace of one real request: busy-copies step 2
  * in the routing-policy walkthrough, drawn in the example policy's own stage names.
  * Amber marks the path the request took and nothing else (see DESIGN.md).
- * Demos are rows; a new demo is one more entry in `demos`.
+ * Demos are rows, in the sidebar's order; a new demo is one more entry in
+ * `demos` (test/site_config.bats checks every directory under demos/ has one).
+ * Each blurb is one line that names the use case, so a newcomer can pick the
+ * demo closest to what they need.
  */
 interface Demo {
 	title: string;
 	blurb: string;
 	links: Array<{ label: string; href: string }>;
-	status: 'live' | 'planned';
 }
 
 interface Candidate {
@@ -57,7 +59,42 @@ const demos: Demo[] = [
 			{ label: 'Overview', href: '/demos/routing-policy/overview/' },
 			{ label: 'Walkthrough', href: '/demos/routing-policy/walkthrough/' },
 		],
-		status: 'live',
+	},
+	{
+		title: 'Burst to a provider',
+		blurb:
+			'Requests are served on your own model copies and burst to an outside provider only when every copy is busy, while a tenant that must stay on the cluster fails closed.',
+		links: [
+			{ label: 'Overview', href: '/demos/provider-burst/overview/' },
+			{ label: 'Walkthrough', href: '/demos/provider-burst/walkthrough/' },
+		],
+	},
+	{
+		title: 'Model aliases',
+		blurb:
+			'Clients ask for a stable name such as chat, and with no policy attached Kinference serves it from a worker set that declares that name.',
+		links: [
+			{ label: 'Overview', href: '/demos/model-aliases/overview/' },
+			{ label: 'Walkthrough', href: '/demos/model-aliases/walkthrough/' },
+		],
+	},
+	{
+		title: 'Batch work where there is room',
+		blurb:
+			'Batch work goes only to a model copy with room to spare and is refused when no copy has room, while interactive requests are still served.',
+		links: [
+			{ label: 'Overview', href: '/demos/batch-headroom/overview/' },
+			{ label: 'Walkthrough', href: '/demos/batch-headroom/walkthrough/' },
+		],
+	},
+	{
+		title: 'A smaller model for small requests',
+		blurb:
+			'Small requests go to a smaller model, and a latency budget picks a model by predicted speed; that the smaller model costs less is only assumed.',
+		links: [
+			{ label: 'Overview', href: '/demos/cheaper-model/overview/' },
+			{ label: 'Walkthrough', href: '/demos/cheaper-model/walkthrough/' },
+		],
 	},
 ];
 ---
@@ -88,6 +125,10 @@ const demos: Demo[] = [
 </figure>
 
 <h2 class="demos__title">Demos</h2>
+<p class="demos__intro">
+	Each demo is one use case on the same playground cluster. Start with the one closest to
+	what you need.
+</p>
 <ul class="demos">
 	{
 		demos.map((d) => (
@@ -233,6 +274,12 @@ const demos: Demo[] = [
 	.demos__title {
 		font-size: var(--sl-text-h3);
 		margin: 0 0 0.75rem;
+	}
+
+	.demos__intro {
+		color: var(--kp-ink-quiet);
+		max-width: 60ch;
+		margin: 0 0 1rem;
 	}
 
 	.demos {

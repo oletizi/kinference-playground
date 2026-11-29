@@ -23,7 +23,7 @@ function isRelative(url) {
 }
 
 /** rewriteTarget: one relative link target, rewritten for the site; see transformDoc. */
-function rewriteTarget(target, slug, sitePageBySrc, ghBase) {
+function rewriteTarget(target, slug, siteUrlByRepoPath, ghBase) {
 	const hashAt = target.indexOf('#');
 	const path = hashAt === -1 ? target : target.slice(0, hashAt);
 	const anchor = hashAt === -1 ? '' : target.slice(hashAt);
@@ -31,9 +31,7 @@ function rewriteTarget(target, slug, sitePageBySrc, ghBase) {
 	if (resolved.startsWith('..')) {
 		throw new Error(`sync-docs: link ${target} points outside the repository`);
 	}
-	for (const [src, page] of Object.entries(sitePageBySrc)) {
-		if (resolved === `demos/${slug}/${src}`) return `/demos/${slug}/${page}/${anchor}`;
-	}
+	if (Object.hasOwn(siteUrlByRepoPath, resolved)) return `${siteUrlByRepoPath[resolved]}${anchor}`;
 	return `${ghBase}/${resolved}${anchor}`;
 }
 
@@ -71,14 +69,14 @@ function destinationSpan(src, node) {
  * so code (fenced, indented or inline) is never touched:
  * - drops the H1 (Starlight renders the title from frontmatter); a doc with no H1 fails;
  * - prepends frontmatter;
- * - rewrites relative link targets, inline or reference-style: a sibling doc
- *   that has a site page becomes that page (anchor kept), any other repo path a
- *   GitHub URL. External, site-absolute and anchor-only links are left alone;
+ * - rewrites relative link targets, inline or reference-style: a repo doc that
+ *   has a site page (any demo's, keyed by repo path in siteUrlByRepoPath)
+ *   becomes that page (anchor kept), any other repo path a GitHub URL. External, site-absolute and anchor-only links are left alone;
  * - fails on a relative image, or a relative href/src in raw HTML, which it
  *   cannot rewrite.
  * Line endings are normalized to \n. Everything else stays exactly as written.
  */
-export function transformDoc(markdown, { slug, title, description, sitePageBySrc, ghBase }) {
+export function transformDoc(markdown, { slug, title, description, siteUrlByRepoPath, ghBase }) {
 	const src = markdown.replace(/\r\n?/g, '\n');
 	const edits = [];
 	let h1 = null;
@@ -94,7 +92,7 @@ export function transformDoc(markdown, { slug, title, description, sitePageBySrc
 		}
 		if ((node.type === 'link' || node.type === 'definition') && isRelative(node.url)) {
 			const [start, end] = destinationSpan(src, node);
-			edits.push({ start, end, text: rewriteTarget(node.url, slug, sitePageBySrc, ghBase) });
+			edits.push({ start, end, text: rewriteTarget(node.url, slug, siteUrlByRepoPath, ghBase) });
 		}
 	});
 	if (!h1) throw new Error('sync-docs: the doc has no H1 (# title) to take the page title from');
