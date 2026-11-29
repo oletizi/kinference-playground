@@ -19,12 +19,19 @@
 #   scn_header <scenario> <ctx>  print the report header and stop unless
 #                                the example policy is in effect
 #                                (scn_require_example_policy)
+#   scn_header_policy <scenario> <ctx> <label> <name> <spec-sha256> <demo> <file>
+#                                the same for a demo whose scenarios describe
+#                                another pinned policy (scn_require_policy)
 #   scn_require_example_policy <ctx>
 #                                print the policy in effect; die unless it is
 #                                the shipped example policy (the pinned name and
 #                                spec hash below, not whatever the file now
 #                                holds), attached to the pool and adopted by
 #                                Kinference
+#   scn_require_policy <ctx> <label> <name> <spec-sha256> <demo> <file>
+#                                the same check for any pinned policy: <label>
+#                                names it in messages ("example policy"),
+#                                <file> is its path in demos/<demo>/
 #   scn_preconds <state>...      settled when every state is settled (a queue
 #                                or idle wait) or verified (a warm or reset);
 #                                anything else: changed. The one place a
@@ -77,6 +84,13 @@
 #                                finding or an unscored observation for the
 #                                summary (in the scenario's
 #                                own shell, not in $(...))
+#   scn_decision_delta <before> <after>
+#                                from two decision_outcomes reads, each
+#                                series that moved and by how much ("<labels>
+#                                +<n>", joined by "; "), a series new in
+#                                <after> counted from 0; "no outcome moved"
+#                                if none did. Shown next to a step, never
+#                                scored, never a per-request receipt
 #   scn_summary                  print every required check and finding;
 #                                return 0 only when every required check
 #                                passed. Findings never change the result.
@@ -97,6 +111,17 @@ SCN_EXAMPLE_SPEC_SHA256=12afb7204702e729ce27b1aadefc8878e0f0dac553ca3adfb19f3040
 # The rule a research request is refused by when every copy is excluded.
 # shellcheck disable=SC2034 # used by the scenario scripts
 SCN_RESEARCH_RULE=sensitive-workloads-stay-local
+
+# The provider-burst policy as shipped (demos/provider-burst/policies/
+# provider-burst.yaml), pinned the same way; test/provider_burst.bats checks
+# this hash against that file. Its one rule, which a burst-restricted request
+# is refused by when every copy is busy.
+# shellcheck disable=SC2034 # used by the provider-burst scenario
+SCN_BURST_NAME=provider-burst
+# shellcheck disable=SC2034
+SCN_BURST_SPEC_SHA256=ff0349edf44fe826e3622b47d3f846f4132e9e7257599bae1eec4595fa26ca5f
+# shellcheck disable=SC2034
+SCN_BURST_RULE=burst-to-provider
 
 _SCN_REQ_NAMES=()
 _SCN_REQ_VERDICTS=()
@@ -136,27 +161,45 @@ _scn_field() {
   printf '%s\n' "${v:-unknown}"
 }
 
-scn_require_example_policy() {
-  local ctx="${1:-}" wname="$SCN_EXAMPLE_NAME" wsha="$SCN_EXAMPLE_SPEC_SHA256" pie name sha att adp
-  [ -n "$ctx" ] || die "usage: scn_require_example_policy <kube-context>"
+scn_require_policy() {
+  local ctx="${1:-}" label="${2:-}" wname="${3:-}" wsha="${4:-}" demo="${5:-}" file="${6:-}" pie name sha att adp
+  [ "$#" -eq 6 ] && [ -n "$ctx" ] && [ -n "$label" ] && [ -n "$wname" ] && [ -n "$wsha" ] && [ -n "$demo" ] && [ -n "$file" ] ||
+    die "usage: scn_require_policy <kube-context> <label> <name> <spec-sha256> <demo> <policy-file>"
   pie="$(policy_in_effect "$ctx")" || exit 1
   name="$(_scn_field name "$pie")"; sha="$(_scn_field spec_sha256 "$pie")"
   att="$(_scn_field attached "$pie")"; adp="$(_scn_field adopted "$pie")"
   printf 'policy in effect: %s (spec sha256 %s), attached=%s adopted=%s\n' "$name" "$sha" "$att" "$adp"
   if [ "$name" = "$wname" ] && [ "$sha" = "$wsha" ] && [ "$att" = yes ] && [ "$adp" = yes ]; then
-    printf 'The example policy (%s, spec sha256 %s) is in effect: attached to pool %s and adopted by Kinference\n' "$wname" "$wsha" "$POLICY_POOL"
+    printf 'The %s (%s, spec sha256 %s) is in effect: attached to pool %s and adopted by Kinference\n' "$label" "$wname" "$wsha" "$POLICY_POOL"
     return 0
   fi
-  die "the scenarios run only while the example policy as shipped (policy $wname, spec sha256 $wsha) is attached to pool $POLICY_POOL and adopted by Kinference: their explanations describe its rules, so they do not run against an edited or different policy. In effect now: $name (spec sha256 $sha, attached=$att, adopted=$adp). To restore the example policy, from the top of the playground run: git checkout -- demos/routing-policy/policies/example-policy.yaml, then: just demo routing-policy policy-apply"
+  die "the scenarios run only while the $label as shipped (policy $wname, spec sha256 $wsha) is attached to pool $POLICY_POOL and adopted by Kinference: their explanations describe its rules, so they do not run against an edited or different policy. In effect now: $name (spec sha256 $sha, attached=$att, adopted=$adp). To restore the $label, from the top of the playground run: git checkout -- demos/$demo/$file, then: just demo $demo policy-apply"
+}
+
+scn_require_example_policy() {
+  [ -n "${1:-}" ] || die "usage: scn_require_example_policy <kube-context>"
+  scn_require_policy "$1" "example policy" "$SCN_EXAMPLE_NAME" "$SCN_EXAMPLE_SPEC_SHA256" routing-policy policies/example-policy.yaml
+}
+
+# _scn_header_lines <scenario> <ctx>: the report's first two lines.
+_scn_header_lines() {
+  [ -n "${KINFERENCE_VERSION:-}" ] || die "KINFERENCE_VERSION is not set; source the demo's pins.env first"
+  printf '== scenario %s (context %s, namespace %s)\n' "$1" "$2" "$NAMESPACE"
+  printf 'Kinference %s. The model servers are simulators: every timing here is simulated, not a measurement of real inference.\n' "$KINFERENCE_VERSION"
 }
 
 scn_header() {
   local name="${1:-}" ctx="${2:-}"
   [ -n "$name" ] && [ -n "$ctx" ] || die "usage: scn_header <scenario> <kube-context>"
-  [ -n "${KINFERENCE_VERSION:-}" ] || die "KINFERENCE_VERSION is not set; source the demo's pins.env first"
-  printf '== scenario %s (context %s, namespace %s)\n' "$name" "$ctx" "$NAMESPACE"
-  printf 'Kinference %s. The model servers are simulators: every timing here is simulated, not a measurement of real inference.\n' "$KINFERENCE_VERSION"
+  _scn_header_lines "$name" "$ctx"
   scn_require_example_policy "$ctx"
+}
+
+scn_header_policy() {
+  [ "$#" -eq 7 ] && [ -n "$1" ] && [ -n "$2" ] ||
+    die "usage: scn_header_policy <scenario> <kube-context> <label> <name> <spec-sha256> <demo> <policy-file>"
+  _scn_header_lines "$1" "$2"
+  scn_require_policy "$2" "$3" "$4" "$5" "$6" "$7"
 }
 
 scn_preconds() {
@@ -272,6 +315,22 @@ scn_step5_observation() {
   else
     echo "observed: Kinference picked $d5; $control; reported, not scored"
   fi
+}
+
+scn_decision_delta() {
+  [ "$#" -eq 2 ] || die "usage: scn_decision_delta <before> <after>"
+  SCN_BEFORE="$1" SCN_AFTER="$2" awk 'BEGIN {
+      nb = split(ENVIRON["SCN_BEFORE"], b, "\n"); for (i = 1; i <= nb; i++) if (split(b[i], f, " ") == 2) pre[f[1]] = f[2]
+      na = split(ENVIRON["SCN_AFTER"], a, "\n"); out = ""
+      for (i = 1; i <= na; i++) {
+        if (split(a[i], f, " ") != 2) continue
+        d = f[2] - ((f[1] in pre) ? pre[f[1]] : 0)
+        if (d == 0) continue
+        lab = f[1]; sub(/^[^{]*/, "", lab); if (lab == "") lab = "{}"
+        out = out (out == "" ? "" : "; ") lab " " (d > 0 ? "+" : "") d
+      }
+      print (out == "" ? "no outcome moved" : out)
+    }' || die "scn_decision_delta: cannot compare the decision outcomes"
 }
 
 scn_required() {

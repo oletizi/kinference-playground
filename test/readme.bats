@@ -35,3 +35,25 @@ kubeconfig_paths() {
     esac
   done
 }
+
+BURST_DIR="$REPO_ROOT/demos/provider-burst"
+
+@test "README names every recipe and the simulated-timings line" {
+  local readme="$BURST_DIR/README.md" recipes r
+  recipes="$(awk '/^[a-z][a-z-]*( [A-Z]+=[^:]*)?:/ { sub(/[ :].*/, ""); print }' "$BURST_DIR/Justfile")"
+  [ -n "$recipes" ] || { echo "no recipes found in $BURST_DIR/Justfile" >&2; return 1; }
+  for r in $recipes; do
+    grep -qF "just demo provider-burst $r" "$readme" ||
+      { echo "the provider-burst README does not name: just demo provider-burst $r" >&2; return 1; }
+  done
+  grep -qF '**Timings are simulated.**' "$readme" ||
+    { echo "the provider-burst README has no simulated-timings line" >&2; return 1; }
+}
+
+@test "the provider-burst README says it is a teaching demo and links both production notes" {
+  local readme="$BURST_DIR/README.md"
+  assert_file "$BURST_DIR/PRODUCTION-NOTES.md" || return 1
+  grep -qF 'This is a teaching demo, not a deployment blueprint.' "$readme" || return 1
+  grep -qF '](PRODUCTION-NOTES.md)' "$readme" || return 1
+  grep -qF '](../routing-policy/PRODUCTION-NOTES.md)' "$readme" || return 1
+}

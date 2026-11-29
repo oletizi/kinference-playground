@@ -27,6 +27,34 @@
 #            absence means absent.
 #       Any of 1 to 3 failing is uncovered: the log cannot show absence, and
 #       the caller must make its step inconclusive, never a pass.
+#
+#   provider_marker_id <label>
+#       a fresh marker id, kpg-mark-<32 random hex digits>-<label>: no
+#       request id (send's kpg-<time>-<8 hex>-<id>) can contain one, nor one
+#       contain another
+#   provider_mark <marker-id>
+#       send one marker request straight to the stand-in's Service; returns 1
+#       (logging it) if it failed. A marker that was not sent is simply
+#       missing from the log, which provider_bracket reports as uncovered.
+#   provider_bracket <request-id> <before-marker> <after-marker> <since>
+#       absent | present | uncovered: the stricter form of provider_saw, for
+#       a step that claims the stand-in received nothing. The caller takes
+#       <since>, sends <before-marker> (provider_mark), sends the request,
+#       then sends <after-marker>. Then: the stand-in's one pod must be
+#       running since before <since>; its log since <since> is read; ids
+#       match exactly ("X-Request-Id: <id>"), never as substrings.
+#         present: the request id is anywhere in the log (it was dispatched);
+#         absent: both markers are there, the before marker first, and the
+#           request id is not: the log covers the whole window around it;
+#         uncovered: anything else, e.g. a marker missing because the log
+#           rotated or a marker failed. A marker after the request alone
+#           is not coverage.
+#
+#   decision_outcomes
+#       every kinference_policy_decisions_total sample on Kinference's admin
+#       /metrics, "<series> <value>" per line, sorted (none: nothing). A
+#       decision-outcome counter over all of Kinference's traffic, to show
+#       next to a step (scn_decision_delta); never a per-request receipt.
 
 # _scn_idle_read <copy> <port> <ip>: "<waiting> <running> <mean> <idle|busy>".
 _scn_idle_read() {
@@ -73,14 +101,13 @@ _scn_log_has() {
   awk -v id="$2" '{ for (i = 1; i < NF; i++) if ($i == "X-Request-Id:" && $(i + 1) == id) f = 1 } END { exit !f }' <<<"$1"
 }
 
-provider_saw() {
-  local rid="${1:-}" since="${2:-}" pns port pods pod started marker body logs
-  [ "$#" -eq 2 ] || die "usage: provider_saw <request-id> <since: YYYY-MM-DDTHH:MM:SSZ>"
-  [[ "$rid" =~ ^[A-Za-z0-9._-]+$ ]] || die "provider_saw: request id '$rid' must be letters, digits, '.', '_' or '-'"
-  [[ "$since" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] ||
-    die "provider_saw: since '$since' must be a UTC time like 2026-11-25T03:09:33Z (date -u +%Y-%m-%dT%H:%M:%SZ)"
+# _scn_provider_pod <what> <since>: the provider stand-in's one pod, running
+# since before <since>; prints nothing (logging why, as <what>) when its log
+# may not cover <since>: not exactly one running pod, or a container started
+# after it (a restart loses log lines).
+_scn_provider_pod() {
+  local what="$1" since="$2" pns pods pod started
   pns="$NAMESPACE$OWN_PROVIDER_NS_SUFFIX"
-  port="$(_scn_port provider)" || exit 1
   pods="$(kubectl --context "$_SCN_CTX" get pods -n "$pns" -l "app.kubernetes.io/name=$SCN_PROVIDER_SERVICE" -o json)" ||
     die "cannot list the provider stand-in's pods in namespace $pns (context $_SCN_CTX)"
   pod="$(jq -r 'if (.items | length) == 1 then .items[0].metadata.name else "" end' <<<"$pods")" ||
@@ -88,13 +115,36 @@ provider_saw() {
   started="$(jq -r '.items[0].status.containerStatuses[0].state.running.startedAt // ""' <<<"$pods")" ||
     die "cannot read the provider stand-in's pods"
   if [ -z "$pod" ] || [ -z "$started" ]; then
-    log "provider_saw $rid: uncovered: the provider stand-in does not have exactly one running pod in $pns"
-    echo uncovered; return 0
+    log "$what: uncovered: the provider stand-in does not have exactly one running pod in $pns"
+    return 0
   fi
   if [[ "$started" > "$since" ]]; then
-    log "provider_saw $rid: uncovered: $pod's container started at $started, after $since, so its log may not cover the probe"
-    echo uncovered; return 0
+    log "$what: uncovered: $pod's container started at $started, after $since, so its log may not cover the probe"
+    return 0
   fi
+  printf '%s\n' "$pod"
+}
+
+# _scn_since_check <what> <since>: die unless <since> is a UTC time.
+_scn_since_check() {
+  [[ "$2" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] ||
+    die "$1: since '$2' must be a UTC time like 2026-11-25T03:09:33Z (date -u +%Y-%m-%dT%H:%M:%SZ)"
+}
+
+# _scn_id_check <what> <id>: die unless <id> is a request id's characters.
+_scn_id_check() {
+  [[ "$2" =~ ^[A-Za-z0-9._-]+$ ]] || die "$1: request id '$2' must be letters, digits, '.', '_' or '-'"
+}
+
+provider_saw() {
+  local rid="${1:-}" since="${2:-}" pns port pod marker body logs
+  [ "$#" -eq 2 ] || die "usage: provider_saw <request-id> <since: YYYY-MM-DDTHH:MM:SSZ>"
+  _scn_id_check provider_saw "$rid"
+  _scn_since_check provider_saw "$since"
+  pns="$NAMESPACE$OWN_PROVIDER_NS_SUFFIX"
+  port="$(_scn_port provider)" || exit 1
+  pod="$(_scn_provider_pod "provider_saw $rid" "$since")" || exit 1
+  if [ -z "$pod" ]; then echo uncovered; return 0; fi
   marker="$rid-marker"
   body="$(_scn_chat_json "provider stand-in marker" 1 false)" || exit 1
   if ! curl -sf --max-time "$SCN_REQUEST_MAX_SECONDS" -H 'content-type: application/json' -H "x-request-id: $marker" \
@@ -118,4 +168,73 @@ provider_saw() {
     log "provider_saw $rid: absent: $pod's log since $since has the marker $marker but not $rid"
     echo absent
   fi
+}
+
+provider_marker_id() {
+  local label="${1:-}" r
+  [ "$#" -eq 1 ] && [[ "$label" =~ ^[A-Za-z0-9._-]+$ ]] ||
+    die "usage: provider_marker_id <label> (letters, digits, '.', '_' or '-')"
+  r="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')" || die "cannot read /dev/urandom for a marker id"
+  [[ "$r" =~ ^[0-9a-f]{32}$ ]] || die "cannot read 16 random bytes for a marker id (got '$r')"
+  printf 'kpg-mark-%s-%s\n' "$r" "$label"
+}
+
+provider_mark() {
+  local id="${1:-}" port body
+  [ "$#" -eq 1 ] || die "usage: provider_mark <marker-id>"
+  _scn_id_check provider_mark "$id"
+  port="$(_scn_port provider)" || exit 1
+  body="$(_scn_chat_json "provider stand-in marker" 1 false)" || exit 1
+  if ! curl -sf --max-time "$SCN_REQUEST_MAX_SECONDS" -H 'content-type: application/json' -H "x-request-id: $id" \
+    "http://127.0.0.1:$port/v1/chat/completions" -d "$body" > /dev/null; then
+    log "provider_mark: the marker request $id to the provider stand-in's Service failed"
+    return 1
+  fi
+  log "provider_mark: sent the marker $id straight to the provider stand-in's Service"
+}
+
+# _scn_log_line <log-text> <id>: the number of the first line with
+# "X-Request-Id: <id>" exactly, or 0.
+_scn_log_line() {
+  awk -v id="$2" '{ for (i = 1; i < NF; i++) if ($i == "X-Request-Id:" && $(i + 1) == id) { print NR; f = 1; exit } }
+    END { if (!f) print 0 }' <<<"$1"
+}
+
+provider_bracket() {
+  local rid="${1:-}" before="${2:-}" after="${3:-}" since="${4:-}" pns pod logs lb la lr what
+  [ "$#" -eq 4 ] || die "usage: provider_bracket <request-id> <before-marker> <after-marker> <since: YYYY-MM-DDTHH:MM:SSZ>"
+  _scn_id_check provider_bracket "$rid"; _scn_id_check provider_bracket "$before"; _scn_id_check provider_bracket "$after"
+  _scn_since_check provider_bracket "$since"
+  [ "$rid" != "$before" ] && [ "$rid" != "$after" ] && [ "$before" != "$after" ] ||
+    die "provider_bracket: the request id and the two markers must all differ"
+  what="provider_bracket $rid"
+  pns="$NAMESPACE$OWN_PROVIDER_NS_SUFFIX"
+  pod="$(_scn_provider_pod "$what" "$since")" || exit 1
+  if [ -z "$pod" ]; then echo uncovered; return 0; fi
+  sleep "$SCN_PROVIDER_LOG_SECONDS"
+  if ! logs="$(kubectl --context "$_SCN_CTX" logs -n "$pns" "pod/$pod" --since-time="$since")"; then
+    log "$what: uncovered: cannot read $pod's log since $since"
+    echo uncovered; return 0
+  fi
+  lb="$(_scn_log_line "$logs" "$before")" || die "cannot search $pod's log"
+  la="$(_scn_log_line "$logs" "$after")" || die "cannot search $pod's log"
+  lr="$(_scn_log_line "$logs" "$rid")" || die "cannot search $pod's log"
+  if [ "$lr" -gt 0 ]; then
+    log "$what: present: $pod's log since $since shows X-Request-Id: $rid (line $lr; markers at lines $lb and $la)"
+    echo present
+  elif [ "$lb" -gt 0 ] && [ "$la" -gt "$lb" ]; then
+    log "$what: absent: $pod's log since $since has $before (line $lb) then $after (line $la), and not $rid"
+    echo absent
+  else
+    log "$what: uncovered: $pod's log since $since does not hold $before and then $after (lines $lb and $la; 0 is missing), so it cannot show absence"
+    echo uncovered
+  fi
+}
+
+decision_outcomes() {
+  local page
+  [ "$#" -eq 0 ] || die "usage: decision_outcomes"
+  page="$(_scn_kinference_metrics)" || exit 1
+  awk '$1 ~ /^kinference_policy_decisions_total(\{|$)/ { print $1, $2 }' <<<"$page" | sort ||
+    die "cannot read kinference_policy_decisions_total from Kinference's metrics"
 }

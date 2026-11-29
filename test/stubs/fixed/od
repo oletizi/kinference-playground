@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Test stub: fixed "random" bytes for the scenario library's ids. -N4 (a
+# request id) prints 4 bytes, -N16 (a run id) 16 bytes, both as hex; any
+# other call goes to the real od.
+case " $* " in
+  *" -N4 "*) echo " ab12cd34" ;;
+  *" -N16 "*) echo " 01 23 45 67 89 ab cd ef 01 23 45 67 89 ab cd ef" ;;
+  *) exec /usr/bin/od "$@" ;;
+esac

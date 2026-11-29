@@ -18,6 +18,7 @@ performance figure.
 | Demo | What it shows |
 |------|---------------|
 | [routing-policy](demos/routing-policy/) | An example Kinference routing policy, checked and exercised with canned test load. |
+| [provider-burst](demos/provider-burst/) | Local copies first, burst to a provider stand-in when every copy is busy, and fail closed for a tenant that must stay local. |
 
 ## Running a demo
 
