@@ -353,3 +353,34 @@ inv() {
   assert_status 1 || return 1
   assert_output_has "unknown scenario 'no-such'; the scenarios are: budget size" || return 1
 }
+
+# The budget scenario is held back: on the pinned stack its refusal step
+# usually ends inconclusive, because the model servers' logs rotate during
+# the step. Every place that presents it says so, and its troubleshooting
+# does not send the reader to run it again and again.
+HELD_BACK='The budget scenario is held back'
+HELD_WHY='logs rotate'
+
+@test "the cheaper-model README marks the budget scenario as held back, with the reason" {
+  local text sec6
+  text="$(tr '\n' ' ' < "$README" | tr -s ' ')"
+  grep -qF "$HELD_BACK" <<<"$text" || { echo "README does not say: $HELD_BACK" >&2; return 1; }
+  grep -qF "$HELD_WHY" <<<"$text" || { echo "README does not give the reason: $HELD_WHY" >&2; return 1; }
+  sec6="$(awk '/^## 6\. /{p=1; next} /^## /{p=0} p' "$README" | tr '\n' ' ' | tr -s ' ')"
+  grep -qF "$HELD_BACK" <<<"$sec6" || { echo "section 6 does not say: $HELD_BACK" >&2; return 1; }
+}
+
+@test "the cheaper-model troubleshooting does not tell the reader to rerun an uncovered budget step" {
+  local tr
+  tr="$(awk '/^## Troubleshooting/{p=1; next} /^## /{p=0} p' "$README" | tr '\n' ' ' | tr -s ' ')"
+  grep -qF "$HELD_BACK" <<<"$tr" || { echo "troubleshooting does not say: $HELD_BACK" >&2; return 1; }
+  if grep -qE 'uncovered[^*]*\. Run the scenario again' <<<"$tr"; then
+    echo "troubleshooting still says to run the scenario again for an uncovered step" >&2; return 1
+  fi
+}
+
+@test "the top-level README's demo table marks the budget scenario as held back" {
+  local row
+  row="$(grep -F '[cheaper-model](demos/cheaper-model/)' "$REPO_ROOT/README.md")"
+  grep -qiF 'held back' <<<"$row" || { echo "the README row does not say the budget scenario is held back: $row" >&2; return 1; }
+}

@@ -77,3 +77,17 @@ test('no public page or demo doc mentions the lab', () => {
 		assert.ok(!/\bthe lab\b/i.test(readFileSync(path, 'utf8')), `${path} mentions "the lab"`);
 	}
 });
+
+// The cheaper-model budget scenario is held back (its refusal step usually ends
+// inconclusive on the pinned stack, because the model servers' logs rotate).
+// The overview and the landing row say so, with the reason; the walkthrough is
+// synced from the demo README, which test/cheaper_model.bats checks.
+test('the cheaper-model pages mark the budget scenario as held back', () => {
+	const overview = readFileSync(join(docsDir, 'demos', 'cheaper-model', 'overview.md'), 'utf8').replace(/\s+/g, ' ');
+	assert.ok(overview.includes('The budget scenario is held back'), 'the overview does not say the budget scenario is held back');
+	assert.ok(overview.includes('logs rotate'), 'the overview does not give the reason (logs rotate)');
+	const routes = readFileSync(join(siteRoot, 'src', 'components', 'DemoRoutes.astro'), 'utf8');
+	const row = routes.slice(routes.indexOf("title: 'A smaller model for small requests'"));
+	const blurb = row.slice(0, row.indexOf('links:'));
+	assert.ok(/held back/i.test(blurb), 'the landing row for cheaper-model does not say the budget scenario is held back');
+});

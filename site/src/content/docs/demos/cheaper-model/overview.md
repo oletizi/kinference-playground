@@ -36,6 +36,16 @@ two standard copies, `copy-a` and `copy-b`. Every request asks for the standard 
   different workers kept busy, show the small model served, a refusal, and a standard copy
   served.
 
+:::caution[The budget scenario is held back]
+It is not yet a reliable check. Its refusal step must
+show that no model server received the refused request, and it reads each server's log
+to do that. The model servers' logs rotate every few minutes, so on the pinned stack that
+step usually ends inconclusive and the scenario exits 1. The decisions and predictions
+are still shown. The size scenario is not affected. The
+[walkthrough](/demos/cheaper-model/walkthrough/#6-run-the-budget-scenario) has the
+details.
+:::
+
 ## What it does not show
 
 - **That the small model costs less.** "Less expensive" is an illustrative assumption. Two
