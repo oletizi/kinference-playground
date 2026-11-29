@@ -22,6 +22,9 @@
 #      destination that is neither is a conflict that stops the install;
 #   7. bounded waits (INSTALL_WAIT_SECONDS, default 300, each) for the
 #      simulators, the gateway, the worker sets, the provider and the pool;
+#      the worker sets' Ready and the pool's Accepted and ResolvedRefs count
+#      only when observed at the object's current generation (a rerun's
+#      re-applied pool is True from before until Kinference reconciles it);
 #      a wait that runs out dies naming the resource.
 # Each object is recorded as soon as it is created. Versions, the simulator
 # image and the model name come from pins.env.
@@ -112,11 +115,15 @@ install_all() {
   _inst_rollout "$ctx" "$PROVIDER_NAMESPACE" provider-standin
   _inst_wait "$ctx" "$NAMESPACE" gateways.gateway.networking.k8s.io/kinference-gw Programmed
   _inst_rollout "$ctx" "$NAMESPACE" kinference-gw-gatewayd
-  _inst_wait "$ctx" "$NAMESPACE" inferenceworkersets.kinference.buoyant.io/copy-a Ready
-  _inst_wait "$ctx" "$NAMESPACE" inferenceworkersets.kinference.buoyant.io/copy-b Ready
+  # The worker sets and the pool were just applied, and a rerun may change
+  # the pool's destinations: a condition counts only at the object's current
+  # generation (_add_wait_current, lib/additions.sh), never a True left over
+  # from the generation before.
+  _add_wait_current "$ctx" "$ADD_IWS_RES" copy-a Ready "worker set"
+  _add_wait_current "$ctx" "$ADD_IWS_RES" copy-b Ready "worker set"
   _inst_wait "$ctx" "$PROVIDER_NAMESPACE" inferenceproviders.kinference.buoyant.io/provider-standin Ready
-  _inst_wait "$ctx" "$NAMESPACE" inferencepools.kinference.buoyant.io/inference-pool Accepted
-  _inst_wait "$ctx" "$NAMESPACE" inferencepools.kinference.buoyant.io/inference-pool ResolvedRefs
+  _add_wait_current "$ctx" "$ADD_POOL_RES" "$ADD_POOL" Accepted pool
+  _add_wait_current "$ctx" "$ADD_POOL_RES" "$ADD_POOL" ResolvedRefs pool
   log "installed: Kinference $KINFERENCE_VERSION, gateway $GATEWAY_CHART_VERSION, simulators copy-a and copy-b and the provider stand-in serving $MODEL_NAME (context $ctx, namespaces $NAMESPACE and $PROVIDER_NAMESPACE)"
 }
 

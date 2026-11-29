@@ -34,6 +34,43 @@ EOF
   cluster_crds
   reply_nth 1 kubectl "get crd -o json" '{"items":[]}'
   applies
+  ready_objects
+}
+
+# status_obj <generation> <observed> <condition>:<status>...: an object at
+# <generation> whose conditions were observed at <observed>.
+status_obj() {
+  local g="$1" o="$2"
+  shift 2
+  printf '%s\n' "$@" | jq -R 'split(":") | {type: .[0], status: .[1]}' |
+    jq -sc --argjson g "$g" --argjson o "$o" '{metadata: {generation: $g},
+      status: {conditions: map(. + {observedGeneration: $o})}}'
+}
+
+# pool_status / iws_status <copy> [n] <generation> <observed> <condition:status>...:
+# what the install's generation-checked reads of the pool and a worker set
+# see (the n-th read with n given).
+POOL_JSON="get inferencepools.kinference.buoyant.io inference-pool -n kpg --ignore-not-found -o json"
+pool_status() {
+  if [ "$#" -gt 0 ] && [ "$1" = nth ]; then
+    local n="$2"; shift 2
+    reply_nth "$n" kubectl "$POOL_JSON" "$(status_obj "$@")"
+  else
+    reply kubectl "$POOL_JSON" "$(status_obj "$@")"
+  fi
+}
+iws_status() {
+  local c="$1"
+  shift
+  reply kubectl "get inferenceworkersets.kinference.buoyant.io $c -n kpg --ignore-not-found -o json" "$(status_obj "$@")"
+}
+
+# ready_objects: the worker sets and the pool report their conditions at
+# their current generation.
+ready_objects() {
+  iws_status copy-a 1 1 Ready:True
+  iws_status copy-b 1 1 Ready:True
+  pool_status 1 1 Accepted:True ResolvedRefs:True
 }
 
 # cluster_crds: the CRDs after install, with kinds, scopes and Helm owners.

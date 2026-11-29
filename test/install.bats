@@ -32,11 +32,39 @@ setup() {
 }
 
 @test "a ready wait that runs out dies naming the resource" {
-  reply_rc kubectl "wait --for=condition=Accepted $POOL/inference-pool -n kpg --timeout=7s" 1
-  inst 'INSTALL_WAIT_SECONDS=7 install_all ctx-a'
+  pool_status 1 1 Accepted:False ResolvedRefs:True
+  inst 'INSTALL_WAIT_SECONDS=0 ADDITIONS_POLL_SECONDS=0 install_all ctx-a'
   assert_status 1
-  assert_output_has "$POOL/inference-pool in namespace kpg did not report Accepted within 7s"
+  assert_output_has "$POOL/inference-pool in namespace kpg did not report Accepted at its current generation within 0s"
   assert_output_lacks "installed: Kinference"
+}
+
+@test "a re-applied pool whose conditions are True at an older generation does not satisfy the install's wait" {
+  pool_status 4 3 Accepted:True ResolvedRefs:True
+  inst 'INSTALL_WAIT_SECONDS=0 ADDITIONS_POLL_SECONDS=0 install_all ctx-a'
+  assert_status 1
+  assert_output_has "$POOL/inference-pool in namespace kpg did not report Accepted at its current generation"
+  assert_output_has "Accepted is True at observedGeneration 3, but the pool is at generation 4"
+  assert_output_lacks "installed: Kinference"
+}
+
+@test "a re-applied pool whose conditions reach the current generation satisfies the install's wait" {
+  pool_status nth 1 4 3 Accepted:True ResolvedRefs:True
+  pool_status 4 4 Accepted:True ResolvedRefs:True
+  inst 'ADDITIONS_POLL_SECONDS=0 install_all ctx-a'
+  assert_status 0
+  assert_output_has "$POOL/inference-pool: Accepted (generation 4)"
+  assert_output_has "$POOL/inference-pool: ResolvedRefs (generation 4)"
+  # One stale read, then current for Accepted, then ResolvedRefs.
+  assert_eq 3 "$(grep -c -- "$POOL_JSON" "$STUB_CALL_LOG")"
+}
+
+@test "a worker set Ready at an older generation does not satisfy the install's wait" {
+  iws_status copy-b 2 1 Ready:True
+  inst 'INSTALL_WAIT_SECONDS=0 ADDITIONS_POLL_SECONDS=0 install_all ctx-a'
+  assert_status 1
+  assert_output_has "inferenceworkersets.kinference.buoyant.io/copy-b in namespace kpg did not report Ready at its current generation"
+  assert_output_has "Ready is True at observedGeneration 1, but the worker set is at generation 2"
 }
 
 @test "a rollout that does not finish dies naming the deployment" {
@@ -53,10 +81,14 @@ setup() {
   assert_log 'rollout status deployment/copy-b -n kpg '
   assert_log 'rollout status deployment/kinference-gw-gatewayd -n kpg '
   assert_log 'wait --for=condition=Programmed gateways.gateway.networking.k8s.io/kinference-gw -n kpg'
-  assert_log 'wait --for=condition=Ready inferenceworkersets.kinference.buoyant.io/copy-a -n kpg'
-  assert_log 'wait --for=condition=Ready inferenceworkersets.kinference.buoyant.io/copy-b -n kpg'
+  # The worker sets and the pool: read after the apply, each condition at
+  # the object's current generation (not kubectl wait alone).
+  assert_log 'get inferenceworkersets.kinference.buoyant.io copy-a -n kpg --ignore-not-found -o json'
+  assert_log 'get inferenceworkersets.kinference.buoyant.io copy-b -n kpg --ignore-not-found -o json'
   assert_log 'wait --for=condition=Ready inferenceproviders.kinference.buoyant.io/provider-standin -n kpg-provider'
-  assert_log "wait --for=condition=ResolvedRefs $POOL/inference-pool -n kpg"
+  assert_log "$POOL_JSON"
+  assert_output_has "$POOL/inference-pool: ResolvedRefs (generation 1)"
+  refute_log "wait --for=condition=.* (inferenceworkersets|$POOL)"
 }
 
 @test "install records every object it creates" {
