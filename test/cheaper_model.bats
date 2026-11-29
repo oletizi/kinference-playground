@@ -288,6 +288,17 @@ inv() {
   assert_eq "budget check b2-all-busy" "$(gw_data 2 | jq -r '.messages[0].content')"
 }
 
+@test "a budget run stops before any request when Kinference's Deployment is missing" {
+  demo
+  budget_cluster
+  reply kubectl "get deployments.apps kinference -n kpg --ignore-not-found -o name" ""
+  run_script "$BUDGET_SCRIPT"
+  assert_status 1 || return 1
+  assert_output_has "Kinference's Deployment kinference is not in namespace kpg" || return 1
+  refute_log "port-forward" || return 1
+  refute_log "curl POST http://$GW "
+}
+
 @test "a budget run stops unless the budget policy as shipped is in effect" {
   demo
   installed

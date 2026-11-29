@@ -18,7 +18,8 @@
 # pins, in its order and with its prompts ("budget check <step>"). No step
 # has two candidates within budget: with every worker idle, small-a would
 # win only because its prediction leaves out the prompt (the README's
-# tokenize finding), so no such step is run.
+# tokenize finding; an inference from the recorded idle values, since no
+# such decision was sent), so no such step is run.
 #
 # Every step is a required check: its destination (from its own response,
 # lib/scenario.sh's attribution), the budget invariant over every candidate
@@ -166,6 +167,7 @@ report() {
 scn_header_policy budget "$SCN_CTX" "cheaper-model budget policy" "$SCN_CHEAP_BUDGET_NAME" "$SCN_CHEAP_BUDGET_SPEC_SHA256" \
   cheaper-model policies/cheaper-model-budget.yaml
 scn_require_additions .
+scn_require_kinference_deployment "$SCN_CTX"
 gw_open "$SCN_CTX"
 ia="$(wait_idle copy-a "$SCN_IDLE_TIMEOUT" "$MODEL_NAME")" || exit 1
 ib="$(wait_idle copy-b "$SCN_IDLE_TIMEOUT" "$MODEL_NAME")" || exit 1

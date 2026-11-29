@@ -188,3 +188,24 @@ small-a=400" "$output"
   [ "$(awk '/^kind: Deployment/ { d = 1 } d && /template:/ { t = 1 } t && /app.kubernetes.io\/name: small-a/ { print "yes"; exit }' "$t")" = yes ] || return 1
   grep -qF 'source "$(pg_base_dir)/pins.env"' "$DEMO_SRC/Justfile"
 }
+
+@test "a failed read of Kinference's log stops the run naming the Deployment" {
+  reply_rc kubectl "logs -n kpg deploy/kinference --since-time=$NOW" 1
+  lib "_SCN_CTX=ctx-a; scn_observed_prediction $RID-budget-1 $NOW; echo not-reached"
+  assert_status 1 || return 1
+  assert_output_has "cannot read Kinference's log (deploy/kinference in namespace kpg, since $NOW, context ctx-a)" || return 1
+  assert_output_lacks "not-reached" || return 1
+  assert_output_lacks "none found"
+}
+
+@test "the Kinference Deployment check dies naming the Deployment and namespace when it is missing" {
+  reply kubectl "get deployments.apps kinference -n kpg --ignore-not-found -o name" ""
+  lib "scn_require_kinference_deployment ctx-a; echo not-reached"
+  assert_status 1 || return 1
+  assert_output_has "Kinference's Deployment kinference is not in namespace kpg" || return 1
+  assert_output_lacks "not-reached" || return 1
+  reply kubectl "get deployments.apps kinference -n kpg --ignore-not-found -o name" "deployment.apps/kinference"
+  lib "scn_require_kinference_deployment ctx-a; echo reached"
+  assert_status 0 || return 1
+  assert_output_has "reached"
+}

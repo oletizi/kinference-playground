@@ -46,12 +46,16 @@
 #       destination check fails; an invariant not checked, or an unmet setup
 #       (met, unmet, unknown), is inconclusive; else the destination
 #       verdict. tie counts as the invariant holding: it is reported as a tie.
+#   scn_require_kinference_deployment <ctx>
+#       die, naming it and NAMESPACE, unless Kinference's Deployment
+#       (SCN_KINFERENCE_DEPLOYMENT) is there: the scenario reads its log
 #   scn_observed_prediction <request-id> <since>
 #       Kinference's own prediction for the chosen candidate, from the
 #       request's observation event in its log ("first token observed", at
 #       debug level, req = the request id), read since <since> (UTC):
-#       "predicted_ms <ms>, workerset <ns>/<name>", or "none found". Shown,
-#       never scored.
+#       "predicted_ms <ms>, workerset <ns>/<name>", or "none found" when the
+#       log holds no such event. A log that cannot be read stops the run.
+#       Shown, never scored.
 
 # The cheaper-model policies as shipped (demos/cheaper-model/policies/),
 # pinned as lib/scenario_run.sh pins the others: the name and the sha256 of
@@ -211,16 +215,22 @@ scn_budget_verdict() {
   else echo "$dest"; fi
 }
 
+scn_require_kinference_deployment() {
+  local ctx="${1:-}" out
+  [ "$#" -eq 1 ] && [ -n "$ctx" ] || die "usage: scn_require_kinference_deployment <kube-context>"
+  out="$(kubectl --context "$ctx" get deployments.apps "$SCN_KINFERENCE_DEPLOYMENT" -n "$NAMESPACE" --ignore-not-found -o name)" ||
+    die "cannot look up Kinference's Deployment $SCN_KINFERENCE_DEPLOYMENT in namespace $NAMESPACE (context $ctx)"
+  [ -n "$out" ] ||
+    die "Kinference's Deployment $SCN_KINFERENCE_DEPLOYMENT is not in namespace $NAMESPACE (context $ctx): the budget scenario reads its log for each decision's observation event; run: just demo cheaper-model install"
+}
+
 scn_observed_prediction() {
   local rid="${1:-}" since="${2:-}" logs found
   [ "$#" -eq 2 ] || die "usage: scn_observed_prediction <request-id> <since: YYYY-MM-DDTHH:MM:SSZ>"
   _scn_id_check scn_observed_prediction "$rid"
   _scn_since_check scn_observed_prediction "$since"
-  if ! logs="$(kubectl --context "$_SCN_CTX" logs -n "$NAMESPACE" "deploy/$SCN_KINFERENCE_DEPLOYMENT" --since-time="$since")"; then
-    log "scn_observed_prediction $rid: cannot read deploy/$SCN_KINFERENCE_DEPLOYMENT's log in namespace $NAMESPACE since $since"
-    echo "none found (Kinference's log could not be read)"
-    return 0
-  fi
+  logs="$(kubectl --context "$_SCN_CTX" logs -n "$NAMESPACE" "deploy/$SCN_KINFERENCE_DEPLOYMENT" --since-time="$since")" ||
+    die "cannot read Kinference's log (deploy/$SCN_KINFERENCE_DEPLOYMENT in namespace $NAMESPACE, since $since, context $_SCN_CTX) for request $rid's observation event"
   found="$(jq -Rr --arg r "$rid" 'fromjson? | objects | select(.message == "first token observed" and .req == $r)
     | "predicted_ms \(.predicted_ms | if type == "number" then . + 0 else "missing" end), workerset \(.workerset // "unknown")"' <<<"$logs" | tail -n 1)" ||
     die "scn_observed_prediction: cannot read Kinference's log"

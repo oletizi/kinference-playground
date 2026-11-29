@@ -260,6 +260,7 @@ budget_cluster() {
   sim_log "$POD_B" "	X-Request-Id: $(B2_MARKS before copy-b)" "	X-Request-Id: $(B2_MARKS after copy-b)"
   sim_log "$POD_S" "	X-Request-Id: $(B2_MARKS before small-a)" "	X-Request-Id: $(B2_MARKS after small-a)"
   kinference_log "$(obs_event "$RID-budget-1" 400.0 kpg/small-a)" "$(obs_event "$RID-budget-3" 401.742 kpg/copy-b)"
+  reply kubectl "get deployments.apps kinference -n kpg --ignore-not-found -o name" "deployment.apps/kinference"
 }
 
 SIZE1="required check: cheaper-model size step 1: a short prompt with max_tokens 3 is served by small-a (sim-model-small)"

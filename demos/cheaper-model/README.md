@@ -261,8 +261,9 @@ Each step prints a line such as `[pass] step 1: expected ...; got ...`.
   observed`). It carries the chosen candidate's prediction, shown next to the step and
   never scored. In a recorded run on these pins the refusal had none.
 - `per the policy:` marks the policy's reading: why the policy should have sent the
-  request there. `Kinference reported:` marks Kinference's own words, used only when it
-  refused a request and named the rule. Kinference gives no reason for a 200.
+  request there. In the report's step lines, `Kinference reported:` marks Kinference's
+  own words, used only when it refused a request and named the rule. Kinference gives no
+  reason for a 200.
 - **Required checks** are `pass`, `fail` or `inconclusive`. `inconclusive` means the
   scenario could not establish that the conditions held, so it claims nothing either way.
   A failed or inconclusive step explains itself with `the policy intended:`, not `per the
@@ -361,8 +362,9 @@ result: all 3 required check(s) passed (findings are reported, never scored)
   model's name, `sim-model`, which `small-a` does not serve. So `small-a`'s predictions
   are made from load alone, without the prompt, while the standard copies' include the
   prompt's prefill. The comparison between the two models is not prompt-aware. With every
-  worker idle, `small-a` would be predicted lowest only because its prompt is not priced,
-  which is why no all-idle step is run.
+  worker idle, `small-a` would be predicted lowest only because its prompt is not priced
+  (an inference from the recorded idle values; no such decision was sent), which is why
+  no all-idle step is run.
 - The budget, 404 ms, is tuned to this stack: in a recorded run it sat about 2 to 3 ms
   from the nearest predictions either side (simulated). It must be re-derived if the
   prompts or the simulator settings change, and on another release.
