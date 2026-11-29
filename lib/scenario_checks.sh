@@ -44,9 +44,10 @@
 #       send one marker request straight to the stand-in's Service; returns 1
 #       (logging it) if it failed. A marker that was not sent is simply
 #       missing from the log, which provider_bracket reports as uncovered.
-#   sim_mark <simulator> <marker-id>
+#   sim_mark <simulator> <marker-id> [model]
 #       the same, straight to any simulator gw_open forwarded (a copy, or a
-#       demo's); provider_mark is sim_mark for the provider stand-in. It
+#       demo's), asking for <model> (default MODEL_NAME: a demo simulator
+#       answers only its own); provider_mark is sim_mark for the provider stand-in. It
 #       waits for the marker's response, so the marker is logged before the
 #       caller goes on.
 #   sim_bracket <simulator> <request-id> <before-marker> <after-marker> <since>
@@ -233,13 +234,13 @@ provider_marker_id() {
   printf 'kpg-mark-%s-%s\n' "$r" "$label"
 }
 
-# _scn_mark <what> <simulator> <label> <marker-id>: one marker request
-# straight to the simulator's Service; returns 1 (logging it) if it failed.
+# _scn_mark <what> <simulator> <label> <marker-id> [model]: one marker
+# request straight to the simulator's Service; returns 1 (logging it) if it failed.
 _scn_mark() {
   local what="$1" sim="$2" label="$3" id="$4" port body
   _scn_id_check "$what" "$id"
   port="$(_scn_port "$sim")" || exit 1
-  body="$(_scn_chat_json "$label marker" 1 false)" || exit 1
+  body="$(_scn_chat_json "$label marker" 1 false "${5:-}")" || exit 1
   if ! curl -sf --max-time "$SCN_REQUEST_MAX_SECONDS" -H 'content-type: application/json' -H "x-request-id: $id" \
     "http://127.0.0.1:$port/v1/chat/completions" -d "$body" > /dev/null; then
     log "$what: the marker request $id to $label's Service failed"
@@ -254,9 +255,9 @@ provider_mark() {
 }
 
 sim_mark() {
-  [ "$#" -eq 2 ] || die "usage: sim_mark <simulator> <marker-id>"
+  [ "$#" -eq 2 ] || [ "$#" -eq 3 ] || die "usage: sim_mark <simulator> <marker-id> [model]"
   _scn_sim "$1"
-  _scn_mark sim_mark "$1" "$1" "$2"
+  _scn_mark sim_mark "$1" "$1" "$2" "${3:-}"
 }
 
 # _scn_log_line <log-text> <id>: the number of the first line with

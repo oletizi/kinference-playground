@@ -13,12 +13,17 @@
 #                             batch drains; the loops keep the queue full
 #                             for as long as the hold runs, while a request
 #                             queued behind them still completes.
-#   release_busy <copy>       stop that copy's held requests. The copy still
+#   hold_busy <simulator> <n> replenish <model>
+#                             the same hold on any simulator gw_open
+#                             forwarded (a demo's), its requests for <model>
+#   release_busy <simulator>  stop that simulator's held requests. It still
 #                             works through what it already queued: wait for
 #                             the queue signal to drain (SCN_DRAIN_TIMEOUT).
-#   wait_queue_settled <copy> <above|below> <threshold> <timeout-seconds>
-#                             settled | changed | timeout
-#   queue_still <copy> <above|below> <threshold>
+#   wait_queue_settled <copy> <above|below> <threshold> <timeout-seconds> [model]
+#                             settled | changed | timeout. With <model>, any
+#                             forwarded simulator, in Kinference's series for
+#                             that model (as wait_idle)
+#   queue_still <copy> <above|below> <threshold> [model]
 #                             settled | changed: one more read pair, right
 #                             after a probe
 #   warm <simulator> <prompt-file>
@@ -109,16 +114,17 @@ _scn_hold_loop() {
 }
 
 hold_busy() {
-  local copy="${1:-}" n="${2:-}" mode="${3:-}" port body words="" i rid
+  local copy="${1:-}" n="${2:-}" mode="${3:-}" model="${4:-}" port body words="" i rid
   local nw="$SCN_BUSY_PROMPT_WORDS" nt="$SCN_BUSY_MAX_TOKENS"
-  [ "$#" -eq 2 ] || { [ "$#" -eq 3 ] && [ "$mode" = replenish ]; } || die "usage: hold_busy <copy> <n> [replenish]"
+  [ "$#" -eq 2 ] || { [ "$#" -eq 3 ] && [ "$mode" = replenish ]; } || { [ "$#" -eq 4 ] && [ "$mode" = replenish ] && [ -n "$model" ]; } ||
+    die "usage: hold_busy <copy> <n> [replenish]; or: hold_busy <simulator> <n> replenish <model>"
   _scn_require_owner hold_busy
-  _scn_copy "$copy"
+  _scn_idle_target "$copy" "$model"
   [[ "$n" =~ ^[1-9][0-9]*$ ]] || die "hold_busy: n='$n' must be a positive integer"
   port="$(_scn_port "$copy")" || exit 1
   if [ -n "$mode" ]; then nw="$SCN_HOLD_WORDS"; nt="$SCN_HOLD_MAX_TOKENS"; fi
   for (( i = 1; i <= nw; i++ )); do words+=" busy$i"; done
-  body="$(_scn_chat_json "${words# }" "$nt" false)" || exit 1
+  body="$(_scn_chat_json "${words# }" "$nt" false "$model")" || exit 1
   for (( i = 1; i <= n; i++ )); do
     if [ -n "$mode" ]; then
       _scn_hold_loop "$port" "$copy" "$i" "$body" &
@@ -139,7 +145,7 @@ hold_busy() {
 release_busy() {
   local copy="${1:-}" i keep_c=() keep_p=() stopped=0
   [ "$#" -eq 1 ] || die "usage: release_busy <copy>"
-  _scn_copy "$copy"
+  case "$copy" in copy-a|copy-b) ;; *) _scn_sim "$copy" ;; esac
   for i in ${_SCN_LOAD_PIDS[@]+"${!_SCN_LOAD_PIDS[@]}"}; do
     if [ "${_SCN_LOAD_COPIES[$i]}" = "$copy" ]; then
       kill "${_SCN_LOAD_PIDS[$i]}" 2>/dev/null || true
@@ -217,35 +223,36 @@ _scn_side() {
   if awk -v v="$1" -v t="$2" 'BEGIN { exit !(v + 0 > t + 0) }'; then echo above; else echo below; fi
 }
 
-# _scn_queue_args <copy> <side> <threshold>: validate the shared arguments.
+# _scn_queue_args <copy> <side> <threshold> [model]: validate the shared
+# arguments (with a model, <copy> may be any forwarded simulator).
 _scn_queue_args() {
-  _scn_copy "$1"
+  _scn_idle_target "$1" "${4:-}"
   case "$2" in above|below) ;; *) die "queue side must be above or below, not '$2'" ;; esac
   [[ "$3" =~ ^[0-9]+([.][0-9]+)?$ ]] || die "queue threshold '$3' must be a number"
 }
 
-# _scn_queue_pair <copy> <ip> <threshold>: two reads SCN_SETTLE_SECONDS apart,
-# printed as "<v1> <v2> <side1> <side2>".
+# _scn_queue_pair <copy> <ip> <threshold> [model]: two reads SCN_SETTLE_SECONDS
+# apart, printed as "<v1> <v2> <side1> <side2>".
 _scn_queue_pair() {
   local v1 v2 s1 s2
-  v1="$(_scn_queue_mean "$1" "$2")" || exit 1
+  v1="$(_scn_queue_mean "$1" "$2" "${4:-}")" || exit 1
   sleep "$SCN_SETTLE_SECONDS"
-  v2="$(_scn_queue_mean "$1" "$2")" || exit 1
+  v2="$(_scn_queue_mean "$1" "$2" "${4:-}")" || exit 1
   s1="$(_scn_side "$v1" "$3")" || exit 1
   s2="$(_scn_side "$v2" "$3")" || exit 1
   printf '%s %s %s %s\n' "$v1" "$v2" "$s1" "$s2"
 }
 
 wait_queue_settled() {
-  local copy="${1:-}" side="${2:-}" thr="${3:-}" timeout="${4:-}" ip deadline now pair v1 v2 s1 s2 reached=0 result
-  [ "$#" -eq 4 ] || die "usage: wait_queue_settled <copy> <above|below> <threshold> <timeout-seconds>"
-  _scn_queue_args "$copy" "$side" "$thr"
+  local copy="${1:-}" side="${2:-}" thr="${3:-}" timeout="${4:-}" model="${5:-}" ip deadline now pair v1 v2 s1 s2 reached=0 result
+  [ "$#" -eq 4 ] || [ "$#" -eq 5 ] || die "usage: wait_queue_settled <copy> <above|below> <threshold> <timeout-seconds> [model]"
+  _scn_queue_args "$copy" "$side" "$thr" "$model"
   [[ "$timeout" =~ ^[0-9]+$ ]] || die "wait_queue_settled: timeout '$timeout' must be a whole number of seconds"
   ip="$(_scn_copy_ip "$copy")" || exit 1
   now="$(date +%s)" || die "cannot read the time"
   deadline=$(( now + timeout ))
   while :; do
-    pair="$(_scn_queue_pair "$copy" "$ip" "$thr")" || exit 1
+    pair="$(_scn_queue_pair "$copy" "$ip" "$thr" "$model")" || exit 1
     read -r v1 v2 s1 s2 <<<"$pair"
     if [ "$s1" = "$side" ] && [ "$s2" = "$side" ]; then result=settled; break; fi
     if [ "$s1" = "$side" ] || [ "$s2" = "$side" ]; then reached=1; fi
@@ -261,11 +268,11 @@ wait_queue_settled() {
 }
 
 queue_still() {
-  local copy="${1:-}" side="${2:-}" thr="${3:-}" ip pair v1 v2 s1 s2 result=changed
-  [ "$#" -eq 3 ] || die "usage: queue_still <copy> <above|below> <threshold>"
-  _scn_queue_args "$copy" "$side" "$thr"
+  local copy="${1:-}" side="${2:-}" thr="${3:-}" model="${4:-}" ip pair v1 v2 s1 s2 result=changed
+  [ "$#" -eq 3 ] || [ "$#" -eq 4 ] || die "usage: queue_still <copy> <above|below> <threshold> [model]"
+  _scn_queue_args "$copy" "$side" "$thr" "$model"
   ip="$(_scn_copy_ip "$copy")" || exit 1
-  pair="$(_scn_queue_pair "$copy" "$ip" "$thr")" || exit 1
+  pair="$(_scn_queue_pair "$copy" "$ip" "$thr" "$model")" || exit 1
   read -r v1 v2 s1 s2 <<<"$pair"
   if [ "$s1" = "$side" ] && [ "$s2" = "$side" ]; then result=settled; fi
   log "$copy queue mean (Kinference) after the probe: $v1 then $v2; still $side $thr: $result"

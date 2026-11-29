@@ -168,16 +168,16 @@ vllm:num_requests_running{model_name="sim-model"} 0' 1
 @test "reset_caches sleeps every playground simulator in the namespace" {
   simulators copy-a copy-b small-a
   reset_fixtures 0 false
-  answer POST 127.0.0.1:40000/sleep ""
-  answer POST 127.0.0.1:40000/wake_up ""
-  answer GET 127.0.0.1:40000/is_sleeping '{"is_sleeping":false}'
-  smetrics 40000 1
+  answer POST 127.0.0.1:41006/sleep ""
+  answer POST 127.0.0.1:41006/wake_up ""
+  answer GET 127.0.0.1:41006/is_sleeping '{"is_sleeping":false}'
+  smetrics 41006 1
   scn "$RUNNER; reset_caches"
   assert_status 0
   assert_eq verified "${lines[${#lines[@]}-1]}"
   assert_log "kubectl --context ctx-a -n kpg port-forward --address 127.0.0.1 svc/small-a :8000"
   local p
-  for p in 41001 41002 40000; do
+  for p in 41001 41002 41006; do
     assert_log "curl POST http://127\.0\.0\.1:$p/sleep"
     assert_log "curl POST http://127\.0\.0\.1:$p/wake_up"
   done

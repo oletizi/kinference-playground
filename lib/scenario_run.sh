@@ -192,7 +192,7 @@ scn_require_policy() {
     printf 'The %s (%s, spec sha256 %s) is in effect: attached to pool %s and adopted by Kinference\n' "$label" "$wname" "$wsha" "$POLICY_POOL"
     return 0
   fi
-  die "the scenarios run only while the $label as shipped (policy $wname, spec sha256 $wsha) is attached to pool $POLICY_POOL and adopted by Kinference: their explanations describe its rules, so they do not run against an edited or different policy. In effect now: $name (spec sha256 $sha, attached=$att, adopted=$adp). To restore the $label, from the top of the playground run: git checkout -- demos/$demo/$file, then: just demo $demo policy-apply"
+  die "the scenarios run only while the $label as shipped (policy $wname, spec sha256 $wsha) is attached to pool $POLICY_POOL and adopted by Kinference: their explanations describe its rules, so they do not run against an edited or different policy. In effect now: $name (spec sha256 $sha, attached=$att, adopted=$adp). To restore the $label, from the top of the playground run: git checkout -- demos/$demo/$file, then: just demo $demo policy-apply $file"
 }
 
 scn_require_no_policy() {

@@ -4,7 +4,7 @@
 # prints kubectl's "Forwarding from" line and sleeps until killed. The local
 # port is the one asked for, else a fixed one per Service (copy-a 41001,
 # copy-b 41002, provider-standin 41003, alias-x 41004, alias-y 41005,
-# kinference 49001, anything else 40000). If STUB_PF_BUSY names
+# small-a 41006, kinference 49001, anything else 40000). If STUB_PF_BUSY names
 # the local port, it fails as kubectl does when the port is taken.
 # Every other call is answered from fixtures (see ../fixture-stub.bash).
 for a in "$@"; do
@@ -25,6 +25,7 @@ for a in "$@"; do
         provider-standin) local_port=41003 ;;
         alias-x) local_port=41004 ;;
         alias-y) local_port=41005 ;;
+        small-a) local_port=41006 ;;
         kinference) local_port=49001 ;;
         *) local_port=40000 ;;
       esac
