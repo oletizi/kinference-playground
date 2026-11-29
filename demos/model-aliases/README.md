@@ -96,8 +96,10 @@ To detach it:
 just demo model-aliases policy-detach
 ```
 
-`policy-detach` removes the pool's `spec.policyRef` and records what it removed in
-`.state/detached-policy`. The policy object stays in the cluster. If no policy is
+`policy-detach` removes the pool's `spec.policyRef`, records what it removed in
+`.state/detached-policy`, and waits until Kinference reports the pool accepted at its
+new generation, so the scenario can start right after it. The policy object stays in
+the cluster. If no policy is
 attached, it says so on an `[error]` line, changes nothing and exits 1; you can then
 go straight to the scenario. To attach a policy again later, run its
 demo's `policy-apply`, for example `just demo routing-policy policy-apply`.

@@ -34,7 +34,10 @@
 #                              spec.policyRef is set; then remove policyRef (a
 #                              JSON patch that first tests the name it read),
 #                              check the pool has none, and record what it
-#                              detached in .state/detached-policy. With no
+#                              detached in .state/detached-policy, then wait
+#                              until the pool reports Accepted and
+#                              ResolvedRefs at its new generation (bounded by
+#                              POLICY_WAIT_SECONDS). With no
 #                              policyRef, Kinference does basic model routing.
 #                              The policy object stays in the cluster
 #                              (uninstall deletes it); its demo's policy-apply
@@ -294,4 +297,38 @@ policy_detach() {
   mkdir -p "$state" || die "cannot create $state"
   printf '%s\n' "$raw" >"$state/detached-policy" || die "cannot write $state/detached-policy"
   log "pool $POLICY_POOL: spec.policyRef removed (it named $raw); recorded in $state/detached-policy. Kinference now does basic model routing. The policy itself is still in the cluster (uninstall deletes what the playground recorded); to attach it again, run its demo's policy-apply, e.g. just demo routing-policy policy-apply"
+  _policy_wait_pool_current "$ctx" "$pool"
+}
+
+# _policy_pool_stale <pool-json>: nothing when the pool's Accepted and
+# ResolvedRefs are True at its metadata.generation; else why not. A True
+# condition from the generation before a change says nothing about it.
+_policy_pool_stale() {
+  jq -r '(.metadata.generation // "none") as $g | [("Accepted", "ResolvedRefs") as $c
+    | ([.status.conditions[]? | select(.type == $c)][0] // {}) as $x
+    | select(($x.status // "") != "True" or ($x.observedGeneration // "none") != $g or $g == "none")
+    | "\($c) is \($x.status // "not-reported") at observedGeneration \($x.observedGeneration // "none"), but the pool is at generation \($g)"]
+    | first // empty' <<<"$1" || die "cannot read the conditions of pool $POLICY_POOL"
+}
+
+# _policy_wait_pool_current <ctx> <pool-json>: wait, bounded by
+# POLICY_WAIT_SECONDS (default 120), until Kinference reports the pool's
+# Accepted and ResolvedRefs at its current generation, reading the pool again
+# each time; a scenario started before that refuses the pool as not ready.
+_policy_wait_pool_current() {
+  local ctx="$1" pool="$2" wait poll deadline why
+  wait="${POLICY_WAIT_SECONDS:-120}"; poll="${POLICY_POLL_SECONDS:-2}"
+  deadline=$((SECONDS + wait))
+  while :; do
+    why="$(_policy_pool_stale "$pool")" || exit 1
+    if [ -z "$why" ]; then
+      log "pool $POLICY_POOL: Accepted and ResolvedRefs at its current generation ($(jq -r '.metadata.generation' <<<"$pool"))"
+      return 0
+    fi
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      die "pool $POLICY_POOL in namespace $NAMESPACE did not report Accepted and ResolvedRefs at its current generation within ${wait}s: $why (context $ctx); see: kubectl --context $ctx -n $NAMESPACE get $POLICY_POOL_RES $POLICY_POOL -o yaml"
+    fi
+    sleep "$poll"
+    pool="$(_policy_read_pool "$ctx")" || exit 1
+  done
 }
