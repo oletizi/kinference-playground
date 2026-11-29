@@ -79,7 +79,10 @@ is not authentication. The policy has two rules. In words:
   - **Select** the remaining copy with the lowest predicted time to first token.
   - **If nothing is left**, reject the request (`onEmpty: Reject`).
 - **`interactive`**, for `batch-interactive`: consider the local copies, exclude
-  nothing, and select the one with the lowest predicted time to first token.
+  nothing, and select the one with the lowest predicted time to first token. Its
+  `onEmpty: Reject` applies only when no local copy exists at all; it is stated in the
+  file because Kinference fills it in when it is left out, and the scenario compares
+  the policy in the cluster with the file.
 
 Requests no rule matches are served locally (`unmatched: ServeLocal`). The policy has no
 provider in it, so batch work never leaves the cluster either.
@@ -189,8 +192,8 @@ are trimmed where marked with `…`.
 ```text
 == scenario batch-headroom (context ctx-a, namespace kpg)
 Kinference 0.1.0-alpha.8. The model servers are simulators: every timing here is simulated, not a measurement of real inference.
-policy in effect: batch-headroom (spec sha256 af82a440bbf2e1211abab7ec46ad47e16f3972e005a94c28d5b5f1a82678bf91), attached=yes adopted=yes
-The batch-headroom policy (batch-headroom, spec sha256 af82a440bbf2e1211abab7ec46ad47e16f3972e005a94c28d5b5f1a82678bf91) is in effect: attached to pool inference-pool and adopted by Kinference
+policy in effect: batch-headroom (spec sha256 62886f898d46181e36ac09e217399ddf7bdd30b428bbe1d127dfb3082386cdcb), attached=yes adopted=yes
+The batch-headroom policy (batch-headroom, spec sha256 62886f898d46181e36ac09e217399ddf7bdd30b428bbe1d127dfb3082386cdcb) is in effect: attached to pool inference-pool and adopted by Kinference
 …
 -- start: both copies idle (copy-a idle=settled, copy-b idle=settled)
 -- step 1: copy-a over the limit, copy-b with room to spare

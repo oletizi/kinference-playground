@@ -8,7 +8,9 @@
 # time to first token is chosen, and when no copy is left the request is
 # rejected (onEmpty: Reject). Requests from the batch-interactive tenant are
 # served by a local copy, the one with the lowest predicted time to first
-# token, with nothing excluded. Requests no rule matches are served locally
+# token, with nothing excluded; its onEmpty: Reject is the value Kinference
+# would fill in if it were left out, stated so the policy in the cluster
+# matches this file. Requests no rule matches are served locally
 # (unmatched: ServeLocal).
 #
 # QoS in Kinference 0.1.0-alpha.8 is one setting for the whole deployment
@@ -50,3 +52,4 @@ spec:
         select:
           - type: Local
             minimize: PredictedTTFT
+        onEmpty: Reject

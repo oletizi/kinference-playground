@@ -64,7 +64,7 @@
 # shellcheck disable=SC2034 # used by the cheaper-model scenarios
 SCN_CHEAP_SIZE_NAME=cheaper-model-size
 # shellcheck disable=SC2034
-SCN_CHEAP_SIZE_SPEC_SHA256=296ea9c9f28cf324fd6108e3222bddd5f726c8354aa1e9380b57becda598a606
+SCN_CHEAP_SIZE_SPEC_SHA256=b0a2fa60ce1517d0c62f4a3409253bf3a196f6f69674e25b0c93d4932aab0e92
 # shellcheck disable=SC2034
 SCN_CHEAP_BUDGET_NAME=cheaper-model-budget
 # shellcheck disable=SC2034

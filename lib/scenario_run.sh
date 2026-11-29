@@ -138,7 +138,7 @@ SCN_BURST_RULE=burst-to-provider
 # shellcheck disable=SC2034 # used by the batch-headroom scenario
 SCN_BATCH_NAME=batch-headroom
 # shellcheck disable=SC2034
-SCN_BATCH_SPEC_SHA256=af82a440bbf2e1211abab7ec46ad47e16f3972e005a94c28d5b5f1a82678bf91
+SCN_BATCH_SPEC_SHA256=62886f898d46181e36ac09e217399ddf7bdd30b428bbe1d127dfb3082386cdcb
 # shellcheck disable=SC2034
 SCN_BATCH_RULE=batch-needs-headroom
 

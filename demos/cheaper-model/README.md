@@ -106,6 +106,9 @@ just demo cheaper-model listing policies/cheaper-model-budget.yaml  # the budget
   and selects the one with the lowest predicted time to first token.
 - **`standard`** matches every other `cheap-app` request and considers the model the
   request asked for (`fromRequest: true`), so it keeps `sim-model`.
+- Both rules end with `onEmpty: Reject`, which applies only when no worker serves the
+  model they consider. It is stated in the file because Kinference fills it in when it
+  is left out, and the scenarios compare the policy in the cluster with the file.
 
 **`cheaper-model-budget`** has one rule, **`within-budget`**, for tenant `cheap-app`:
 
