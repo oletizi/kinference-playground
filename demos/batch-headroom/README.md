@@ -183,14 +183,16 @@ Each step prints a line such as `[pass] step 2: expected ...; got ...`.
 
 ## Sample report
 
-This sample shows the shape of a passing report. It was produced by the playground's
-test suite against stubbed responses, not by a cluster run, so the context is the test
-suite's `ctx-a` and the pod names, request IDs and queue readings are the stubs'. On a
-cluster they differ from run to run. Progress lines (starting with `[batch-headroom.sh]`)
-are trimmed where marked with `…`.
+This sample is a recorded run on these pins: an acceptance run of this demo, with
+`PROVIDER=existing` on a kind cluster made for it, which is why the context in its
+header is `kind-pg-accept`; with `lima` or `libvirt` the context is
+`kinference-playground`. It is one run; pod names, request IDs and queue readings
+differ from run to run. Progress lines (starting with `[batch-headroom.sh]`) are trimmed
+where marked with `…`, except the lines that start a hold or send a step's request;
+every other line is as the scenario printed it.
 
 ```text
-== scenario batch-headroom (context ctx-a, namespace kpg)
+== scenario batch-headroom (context kind-pg-accept, namespace kinference-playground)
 Kinference 0.1.0-alpha.8. The model servers are simulators: every timing here is simulated, not a measurement of real inference.
 policy in effect: batch-headroom (spec sha256 62886f898d46181e36ac09e217399ddf7bdd30b428bbe1d127dfb3082386cdcb), attached=yes adopted=yes
 The batch-headroom policy (batch-headroom, spec sha256 62886f898d46181e36ac09e217399ddf7bdd30b428bbe1d127dfb3082386cdcb) is in effect: attached to pool inference-pool and adopted by Kinference
@@ -199,24 +201,25 @@ The batch-headroom policy (batch-headroom, spec sha256 62886f898d46181e36ac09e21
 -- step 1: copy-a over the limit, copy-b with room to spare
 [batch-headroom.sh] holding 6 replenishing request loops on copy-a (30-word requests, max_tokens 30, each re-sent as it completes; sent to its Service, not through the gateway)
 …
-[batch-headroom.sh] send step-1: request kpg-1795576128-ab12cd34-step-1, HTTP 200, x-inference-pod 'copy-b-8467758b48-m8wbw', destination copy-b
+[batch-headroom.sh] send step-1: request kpg-1795958542-204094f5-step-1, HTTP 200, x-inference-pod 'copy-b-75ffdbd799-g64kx', destination copy-b
 …
   preconditions: copy-a idle at start=settled, copy-b idle at start=settled, copy-a above 2 before=settled, copy-b below 2 before=settled, copy-a above 2 after=settled, copy-b below 2 after=settled
 [pass] step 1: expected copy-b, the copy with room to spare; got copy-b (HTTP 200); per the policy: copy-a had more than 2 queued prompts, so no-headroom dropped it; copy-b had room to spare and was the only candidate left
   decision outcome (kinference_policy_decisions_total): {outcome="chosen"} +1 (a counter over all of Kinference's traffic, not a receipt for this request; shown, not scored)
 -- step 2: both copies over the limit, a batch-jobs request
+[batch-headroom.sh] holding 6 replenishing request loops on copy-b (30-word requests, max_tokens 30, each re-sent as it completes; sent to its Service, not through the gateway)
 …
-[batch-headroom.sh] send step-2: request kpg-1795576128-ab12cd34-step-2, HTTP 403, x-inference-pod '', destination none, rule batch-needs-headroom
+[batch-headroom.sh] send step-2: request kpg-1795958594-f8ffb005-step-2, HTTP 403, x-inference-pod '', destination none, rule batch-needs-headroom
 …
   preconditions: copy-a above 2 before=settled, copy-b above 2 before=settled, copy-a above 2 after=settled, copy-b above 2 after=settled
-  copy-a log for kpg-1795576128-ab12cd34-step-2, between markers kpg-mark-0123456789abcdef0123456789abcdef-before-step-2-copy-a and kpg-mark-0123456789abcdef0123456789abcdef-after-step-2-copy-a: absent
-  copy-b log for kpg-1795576128-ab12cd34-step-2, between markers kpg-mark-0123456789abcdef0123456789abcdef-before-step-2-copy-b and kpg-mark-0123456789abcdef0123456789abcdef-after-step-2-copy-b: absent
+  copy-a log for kpg-1795958594-f8ffb005-step-2, between markers kpg-mark-1be1d1f97b5172591390296548657d4f-before-step-2-copy-a and kpg-mark-a1460c3f2de8c9c30f69123bd9223690-after-step-2-copy-a: absent
+  copy-b log for kpg-1795958594-f8ffb005-step-2, between markers kpg-mark-a885e43ebc45d37b0b1f0d520b6a6d82-before-step-2-copy-b and kpg-mark-c85a8dcd4955707ddb510343ef55fd1a-after-step-2-copy-b: absent
   (absent: the copy received nothing; uncovered: its log does not hold both markers in order, so it cannot show that)
 [pass] step 2: expected refused (HTTP 403) by rule batch-needs-headroom, nothing sent to either copy; got none (HTTP 403, rule batch-needs-headroom); Kinference reported: every candidate was excluded by rule `batch-needs-headroom` (per the policy: both copies had more than 2 queued prompts, so no-headroom dropped both; the batch rule considers local copies only, so nothing was left and onEmpty is Reject)
   decision outcome (kinference_policy_decisions_total): {outcome="rejected_on_empty"} +1 (a counter over all of Kinference's traffic, not a receipt for this request; shown, not scored)
 -- step 3: both copies still over the limit, a batch-interactive request
 …
-[batch-headroom.sh] send step-3: request kpg-1795576128-ab12cd34-step-3, HTTP 200, x-inference-pod 'copy-a-7459d55ddc-x9l7s', destination copy-a
+[batch-headroom.sh] send step-3: request kpg-1795958650-f8a3e782-step-3, HTTP 200, x-inference-pod 'copy-a-8566b7d85d-ggdkm', destination copy-a
 …
   preconditions: copy-a above 2 before=settled, copy-b above 2 before=settled, copy-a above 2 after=settled, copy-b above 2 after=settled
 [pass] step 3: expected a local copy (copy-a or copy-b); got copy-a (HTTP 200); per the policy: the interactive rule excludes nothing, so both copies stayed candidates although both had more than 2 queued prompts, and select took the one with the lower predicted time to first token

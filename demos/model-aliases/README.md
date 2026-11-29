@@ -173,14 +173,16 @@ Each step prints a line such as `[pass] step 1: expected alias-x; got alias-x ..
 
 ## Sample report
 
-This sample shows the shape of a passing report. It was produced by the playground's
-test suite against stubbed responses, not by a cluster run, so the context is the test
-suite's `ctx-a` and the pod names and request IDs are the stubs'. On a cluster they
-differ from run to run. Progress lines (starting with `[model-aliases.sh]`) are trimmed
-where marked with `…`.
+This sample is a recorded run on these pins: an acceptance run of this demo, with
+`PROVIDER=existing` on a kind cluster made for it, which is why the context in its
+header is `kind-pg-accept`; with `lima` or `libvirt` the context is
+`kinference-playground`. It is one run; pod names and request IDs differ from run to
+run. Progress lines (starting with `[model-aliases.sh]`) are trimmed where marked with
+`…`, except the lines that send a step's request; every other line is as the scenario
+printed it.
 
 ```text
-== scenario model-aliases (context ctx-a, namespace kpg)
+== scenario model-aliases (context kind-pg-accept, namespace kinference-playground)
 Kinference 0.1.0-alpha.8. The model servers are simulators: every timing here is simulated, not a measurement of real inference.
 policy in effect: none (pool inference-pool has no spec.policyRef)
 …
@@ -188,22 +190,29 @@ worker set alias-x: Kinference reported: status.models upstream sim-alias-x, ali
 worker set alias-y: Kinference reported: status.models upstream sim-alias-y, aliases chat-shared
 -- step 1: a request by the alias chat
 …
-[model-aliases.sh] send step-1: request kpg-1795576128-ab12cd34-step-1, HTTP 200, x-inference-pod 'alias-x-7bf58b57f6-6fs8r', destination alias-x
+[model-aliases.sh] send step-1: request kpg-1795959734-4ced5d2c-step-1, HTTP 200, x-inference-pod 'alias-x-6b5f7bbff4-hl4dm', destination alias-x
 …
   preconditions: alias-x idle before=settled, alias-y idle before=settled, alias-x idle after=settled, alias-y idle after=settled, alias pods unchanged=settled
 [pass] step 1: expected alias-x; got alias-x (HTTP 200); per the policy: no policy is attached, so Kinference does basic model routing: it considers every worker set that serves the model asked for, by its upstream name or an alias; only alias-x declares chat
   response model field: names the upstream model sim-alias-x, not the alias chat (a capability finding: reported, never scored)
 -- step 2: a request by the upstream name sim-alias-x
 …
+[model-aliases.sh] send step-2: request kpg-1795959752-8bb25bd5-step-2, HTTP 200, x-inference-pod 'alias-x-6b5f7bbff4-hl4dm', destination alias-x
+…
+  preconditions: alias-x idle before=settled, alias-y idle before=settled, alias-x idle after=settled, alias-y idle after=settled, alias pods unchanged=settled
 [pass] step 2: expected alias-x; got alias-x (HTTP 200); per the policy: no policy is attached, so Kinference does basic model routing: it considers every worker set that serves the model asked for, by its upstream name or an alias; only alias-x serves sim-alias-x, and its aliases do not hide that name
 -- step 3: a request by the shared alias chat-shared
 …
+[model-aliases.sh] send step-3: request kpg-1795959770-e7082e91-step-3, HTTP 200, x-inference-pod 'alias-y-7d7c7c5d7f-x2kz5', destination alias-y
+…
+  preconditions: alias-x idle before=settled, alias-y idle before=settled, alias-x idle after=settled, alias-y idle after=settled, alias pods unchanged=settled
 [pass] step 3: expected alias-x or alias-y (both declare chat-shared); got alias-y (HTTP 200); per the policy: no policy is attached, so Kinference does basic model routing: it considers every worker set that serves the model asked for, by its upstream name or an alias; alias-x and alias-y both declare chat-shared, so either may serve it
   response model field: names the upstream model sim-alias-y, not the alias chat-shared (a capability finding: reported, never scored)
 -- step 4: a request for a model no worker set serves
 …
-[model-aliases.sh] send step-4: request kpg-1795576128-ab12cd34-step-4, HTTP 503, x-inference-pod '', destination none
+[model-aliases.sh] send step-4: request kpg-1795959788-c864641a-step-4, HTTP 503, x-inference-pod '', destination none
 …
+  preconditions: alias-x idle before=settled, alias-y idle before=settled, alias-x idle after=settled, alias-y idle after=settled, alias pods unchanged=settled
 [pass] step 4: expected HTTP 503 with Kinference's no-workers text; got none (HTTP 503); Kinference reported: no workers serve model `no-such-model` (per the policy: no worker set declares no-such-model as its model or an alias, so there is nothing to route it to)
 == summary (Kinference 0.1.0-alpha.8; timings are simulated)
 required check: model-aliases step 1: a request by the alias chat is served by alias-x, the worker set that declares it: pass

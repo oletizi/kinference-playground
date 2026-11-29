@@ -178,26 +178,30 @@ Each step prints a line such as `[pass] step 2: expected ...; got ...`.
 
 ## Sample report
 
-This sample shows the shape of a passing report. It was produced by the playground's
-test suite against stubbed responses, not by a cluster run, so the context is the test
-suite's `ctx-a` and the pod names, request IDs and queue readings are the stubs'. On a
-cluster they differ from run to run. Progress lines (starting with `[provider-burst.sh]`)
-are trimmed where marked with `…`.
+This sample is a recorded run on these pins: an acceptance run of this demo, with
+`PROVIDER=existing` on a kind cluster made for it, which is why the context in its
+header is `kind-pg-accept`; with `lima` or `libvirt` the context is
+`kinference-playground`. It is one run; pod names, request IDs and queue readings
+differ from run to run. Progress lines (starting with `[provider-burst.sh]`) are trimmed
+where marked with `…`, except the lines that start a hold or send a step's request;
+every other line is as the scenario printed it.
 
 ```text
-== scenario provider-burst (context ctx-a, namespace kpg)
+== scenario provider-burst (context kind-pg-accept, namespace kinference-playground)
 Kinference 0.1.0-alpha.8. The model servers are simulators: every timing here is simulated, not a measurement of real inference.
 policy in effect: provider-burst (spec sha256 ff0349edf44fe826e3622b47d3f846f4132e9e7257599bae1eec4595fa26ca5f), attached=yes adopted=yes
 The provider-burst policy (provider-burst, spec sha256 ff0349edf44fe826e3622b47d3f846f4132e9e7257599bae1eec4595fa26ca5f) is in effect: attached to pool inference-pool and adopted by Kinference
 …
 -- step 1: both copies idle
   preconditions: copy-a idle=settled, copy-b idle=settled
-[provider-burst.sh] send step-1: request kpg-1795576128-ab12cd34-step-1, HTTP 200, x-inference-pod 'copy-a-7459d55ddc-x9l7s', destination copy-a
+[provider-burst.sh] send step-1: request kpg-1795957326-6b69c8f8-step-1, HTTP 200, x-inference-pod 'copy-a-8566b7d85d-ggdkm', destination copy-a
 [pass] step 1: expected a local copy (copy-a or copy-b); got copy-a (HTTP 200); per the policy: neither copy had more than 2 queued prompts, so avoid-busy-replicas dropped neither, and select takes a local copy before it considers the provider stand-in
   decision outcome (kinference_policy_decisions_total): {outcome="chosen"} +1 (a counter over all of Kinference's traffic, not a receipt for this request; shown, not scored)
 -- step 2: both copies busy
+[provider-burst.sh] holding 6 requests open on copy-a (sent to its Service, not through the gateway)
+[provider-burst.sh] holding 6 requests open on copy-b (sent to its Service, not through the gateway)
 …
-[provider-burst.sh] send step-2: request kpg-1795576128-ab12cd34-step-2, HTTP 200, x-inference-pod 'provider-standin-654899f8c-jrg5z', destination provider
+[provider-burst.sh] send step-2: request kpg-1795957347-eea6911e-step-2, HTTP 200, x-inference-pod 'provider-standin-9555ccbb4-ppksk', destination provider
 …
   preconditions: copy-a above 2 before=settled, copy-b above 2 before=settled, copy-a above 2 after=settled, copy-b above 2 after=settled
   destination evidence: the response's x-inference-pod header. The simulator stand-in sets this header itself (a request sent straight to it returns the same header); an external provider would not send one.
@@ -205,10 +209,10 @@ The provider-burst policy (provider-burst, spec sha256 ff0349edf44fe826e3622b47d
   decision outcome (kinference_policy_decisions_total): {outcome="chosen"} +1 (a counter over all of Kinference's traffic, not a receipt for this request; shown, not scored)
 -- step 3: both copies busy, a tenant that may not use the provider
 …
-[provider-burst.sh] send step-3: request kpg-1795576128-ab12cd34-step-3, HTTP 403, x-inference-pod '', destination none, rule burst-to-provider
+[provider-burst.sh] send step-3: request kpg-1795957365-aea38530-step-3, HTTP 403, x-inference-pod '', destination none, rule burst-to-provider
 …
   preconditions: copy-a above 2 before=settled, copy-b above 2 before=settled, copy-a above 2 after=settled, copy-b above 2 after=settled
-  provider stand-in log for kpg-1795576128-ab12cd34-step-3, between markers kpg-mark-0123456789abcdef0123456789abcdef-before-step-3 and kpg-mark-0123456789abcdef0123456789abcdef-after-step-3: absent (absent: it received nothing; uncovered: the log does not hold both markers in order, so it cannot show that)
+  provider stand-in log for kpg-1795957365-aea38530-step-3, between markers kpg-mark-d2ef6abb4dd815bc86654697549920eb-before-step-3 and kpg-mark-dfe06242194ce39c3a35a85cbee049df-after-step-3: absent (absent: it received nothing; uncovered: the log does not hold both markers in order, so it cannot show that)
 [pass] step 3: expected refused (HTTP 403) by rule burst-to-provider, nothing sent to the provider stand-in; got none (HTTP 403, rule burst-to-provider); Kinference reported: every candidate was excluded by rule `burst-to-provider` (per the policy: both copies had more than 2 queued prompts, so avoid-busy-replicas dropped both, and restricted-stays-local drops the provider stand-in for burst-restricted; nothing was left and onEmpty is Reject, so the request fails closed)
   decision outcome (kinference_policy_decisions_total): {outcome="rejected_on_empty"} +1 (a counter over all of Kinference's traffic, not a receipt for this request; shown, not scored)
 …
