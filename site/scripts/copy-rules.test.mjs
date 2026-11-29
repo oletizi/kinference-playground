@@ -63,29 +63,43 @@ test('every hand-written page exists', () => {
 	}
 });
 
-// "The lab" is the private research setup; public pages say "a recorded run on these pins".
-// The demo docs are the sources of the synced walkthroughs and production notes.
-test('no public page or demo doc mentions the lab', () => {
-	const demosDir = join(siteRoot, '..', 'demos');
+// The private research setup is never named in this public repository: public
+// pages say "a recorded run on these pins". The demo docs are the sources of the
+// synced walkthroughs and production notes; the test suite, these scripts and
+// the design notes are public too. The pattern is written so that this file
+// does not match it.
+const PRIVATE_SETUP = /\bthe\s+lab\b/i;
+test('no public page, demo doc, test or design note names the private research setup', () => {
+	const repoRoot = join(siteRoot, '..');
+	const demosDir = join(repoRoot, 'demos');
 	const demoDocs = readdirSync(demosDir).flatMap((demo) =>
 		['README.md', 'PRODUCTION-NOTES.md'].map((name) => join(demosDir, demo, name)).filter((path) => existsSync(path)),
 	);
+	const inDir = (dir, re) => readdirSync(dir).filter((name) => re.test(name)).map((name) => join(dir, name));
 	const components = join(siteRoot, 'src', 'components');
 	const files = [...demoDocs, ...markdownFiles(docsDir), ...markdownFiles(templateDir)];
 	files.push(...readdirSync(components).map((name) => join(components, name)));
+	files.push(...inDir(join(repoRoot, 'test'), /\.(bats|bash)$/));
+	files.push(...inDir(join(siteRoot, 'scripts'), /\.mjs$/));
+	files.push(join(siteRoot, 'DESIGN.md'));
 	for (const path of files) {
-		assert.ok(!/\bthe lab\b/i.test(readFileSync(path, 'utf8')), `${path} mentions "the lab"`);
+		assert.ok(!PRIVATE_SETUP.test(readFileSync(path, 'utf8')), `${path} names the private research setup`);
 	}
 });
 
-// The cheaper-model budget scenario is held back (its refusal step usually ends
-// inconclusive on the pinned stack, because the model servers' logs rotate).
-// The overview and the landing row say so, with the reason; the walkthrough is
-// synced from the demo README, which test/cheaper_model.bats checks.
+// The cheaper-model budget scenario is held back (in 4 of 7 recorded runs on a
+// kind cluster its refusal step was inconclusive, because a model server's log
+// rotated during the step). The overview and the landing row say so, with the
+// reason; the walkthrough is synced from the demo README, which
+// test/cheaper_model.bats checks. The overview states the observed count word
+// for word as the README does (HELD_SEEN there), never a frequency.
 test('the cheaper-model pages mark the budget scenario as held back', () => {
 	const overview = readFileSync(join(docsDir, 'demos', 'cheaper-model', 'overview.md'), 'utf8').replace(/\s+/g, ' ');
 	assert.ok(overview.includes('The budget scenario is held back'), 'the overview does not say the budget scenario is held back');
 	assert.ok(overview.includes('logs rotate'), 'the overview does not give the reason (logs rotate)');
+	const seen = "4 of 7 recorded runs on a kind cluster, step 2 was inconclusive because a worker's log rotated inside the step";
+	assert.ok(overview.includes(seen), `the overview does not state the observed count: ${seen}`);
+	assert.ok(!/\b(usually|often|typically|frequently|mostly|rarely)\b/i.test(overview), 'the overview states a frequency, not the observed count');
 	const routes = readFileSync(join(siteRoot, 'src', 'components', 'DemoRoutes.astro'), 'utf8');
 	const row = routes.slice(routes.indexOf("title: 'A smaller model for small requests'"));
 	const blurb = row.slice(0, row.indexOf('links:'));

@@ -1,6 +1,6 @@
 # Shared setup for the model-aliases tests: the demo's scenario and the
 # library pieces it adds, run against the scenario stubs. A cluster here
-# behaves as the lab saw on the pinned stack (Kinference 0.1.0-alpha.8, the
+# behaves as a recorded run on these pins showed (Kinference 0.1.0-alpha.8, the
 # pinned simulator): no policy attached, the demo's additions installed, both
 # alias simulators idle, chat and sim-alias-x served by alias-x, chat-shared
 # by alias-y, and no-such-model refused with Kinference's 503.
@@ -125,7 +125,7 @@ vllm:num_requests_running{model_name="sim-alias-x"} 0'
 vllm:num_requests_running{model_name="sim-alias-y"} 0'
 }
 
-# aliases_cluster: everything above, as the lab saw it.
+# aliases_cluster: everything above, as a recorded run on these pins showed.
 aliases_cluster() {
   simulators alias-x alias-y copy-a copy-b
   copy_pod alias-x "$POD_X" "$IP_X"

@@ -329,7 +329,7 @@ inv() {
   grep -qF 'replaces whichever policy was attached' <<<"$text" || return 1
   grep -qF 'fail closed' <<<"$text" || return 1
   grep -qF "Kinference reported: \"$REFUSAL\"" <<<"$text" || return 1
-  [ "$(grep -ciE 'the lab([^a-z]|$)|AI gateway|production-ready' "$README")" -eq 0 ]
+  [ "$(grep -ciE 'the[[:space:]]+lab([^a-z]|$)|AI gateway|production-ready' "$README")" -eq 0 ]
 }
 
 @test "the cheaper-model README names every recipe, is a teaching demo and says timings are simulated" {
@@ -367,12 +367,27 @@ inv() {
   assert_output_has "unknown scenario 'no-such'; the scenarios are: budget size" || return 1
 }
 
-# The budget scenario is held back: on the pinned stack its refusal step
-# usually ends inconclusive, because the model servers' logs rotate during
-# the step. Every place that presents it says so, and its troubleshooting
-# does not send the reader to run it again and again.
+# The budget scenario is held back: in 4 of 7 recorded runs on a kind
+# cluster its refusal step was inconclusive, because a model server's log
+# rotated during the step. Every place that presents it says so, and its
+# troubleshooting does not send the reader to run it again and again.
 HELD_BACK='The budget scenario is held back'
 HELD_WHY='logs rotate'
+# What was observed, word for word wherever the frequency comes up (the
+# README's section 6 and troubleshooting, and the site overview): a count of
+# recorded runs, never a frequency such as "usually" or "often".
+HELD_SEEN="4 of 7 recorded runs on a kind cluster, step 2 was inconclusive because a worker's log rotated inside the step"
+
+@test "the cheaper-model README states the observed rotation count, not a frequency" {
+  local sec6 tr
+  sec6="$(awk '/^## 6\. /{p=1; next} /^## /{p=0} p' "$README" | tr '\n' ' ' | tr -s ' ')"
+  tr="$(awk '/^## Troubleshooting/{p=1; next} /^## /{p=0} p' "$README" | tr '\n' ' ' | tr -s ' ')"
+  grep -qF "$HELD_SEEN" <<<"$sec6" || { echo "section 6 does not say: $HELD_SEEN" >&2; return 1; }
+  grep -qF "$HELD_SEEN" <<<"$tr" || { echo "troubleshooting does not say: $HELD_SEEN" >&2; return 1; }
+  if grep -qiE '\b(usually|often|typically|frequently|mostly|rarely)\b' <<<"$sec6 $tr"; then
+    echo "section 6 or troubleshooting states a frequency, not the observed count" >&2; return 1
+  fi
+}
 
 @test "the cheaper-model README marks the budget scenario as held back, with the reason" {
   local text sec6

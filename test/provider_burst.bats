@@ -71,7 +71,7 @@ kinference_policy_decisions_total{outcome=\"rejected_on_empty\"} $4"; fi
   if [ "$1" = default ]; then answer GET 127.0.0.1:49001/metrics "$body"; else answer GET 127.0.0.1:49001/metrics "$body" "$1"; fi
 }
 
-# burst_cluster: a cluster that behaves as the lab saw. The scenario reads
+# burst_cluster: a cluster that behaves as a recorded run on these pins showed. The scenario reads
 # Kinference's admin metrics in this order: 1-4 the two idle waits; 5 and 6
 # step 1's decision reads around its request; 7 step 2's first decision
 # read, 8-11 its settles, 12-15 its after-reads, 16 its last decision read;

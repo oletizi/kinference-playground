@@ -192,13 +192,14 @@ read before. If anything changed around the request, the step is inconclusive.
 
 **The budget scenario is held back: it is not yet a reliable check.** Its refusal step
 (step 2) must show that no model server received the refused request, and it reads each
-server's log to do that. The model servers' logs rotate every few minutes, and on the
-pinned stack a rotation usually falls inside the step, so the step usually ends
-inconclusive and the scenario exits 1. In recorded runs on these pins, step 2 was
-inconclusive in 4 of 7. Steps 1 and 3 passed every time, and the routing decisions and
-predictions were as described below every time. An inconclusive step claims nothing
-either way; it is never a pass. You can run the scenario to watch the decisions, but do
-not expect every required check to pass until the refusal check is reworked.
+server's log to do that. The model servers' logs rotate: on the kind cluster the recorded
+runs used, each copy's log rotated every few minutes. In 4 of 7 recorded runs on a kind
+cluster, step 2 was inconclusive because a worker's log rotated inside the step, and the
+scenario exited 1. Lima and libvirt clusters were not run. Steps 1 and 3 passed every
+time, and the routing decisions and predictions were as described below every time. An
+inconclusive step claims nothing either way; it is never a pass. You can run the scenario
+to watch the decisions, but do not expect every required check to pass until the refusal
+check is reworked.
 
 ```bash
 just demo cheaper-model policy-apply policies/cheaper-model-budget.yaml
@@ -439,9 +440,9 @@ section says what each one keeps.
   of the budget as the step needs. On a stack other than the pinned one the budget may
   need re-deriving (section 8).
 - **Step 2 is inconclusive with a worker log `uncovered`.** That worker's log did not hold
-  both markers in order, usually because it rotated during the step. The budget scenario
-  is held back for this reason (section 6): the model servers' logs rotate every few
-  minutes, so running it again often ends the same way. The refusal itself (HTTP 403 naming
-  `within-budget`) and the predictions are still shown.
+  both markers in order, for example because it rotated during the step. The budget
+  scenario is held back for this reason (section 6): in 4 of 7 recorded runs on a kind
+  cluster, step 2 was inconclusive because a worker's log rotated inside the step. The
+  refusal itself (HTTP 403 naming `within-budget`) and the predictions are still shown.
 - For anything about the cluster itself, see the routing-policy README's
   [troubleshooting](../routing-policy/README.md#troubleshooting) section.
