@@ -24,8 +24,8 @@ source "$_SCN_REPO/lib/scenario.sh"
 source "$_SCN_REPO/lib/findings.sh"
 # shellcheck source=lib/scenario_run.sh
 source "$_SCN_REPO/lib/scenario_run.sh"
-# shellcheck source=lib/scenario_budget.sh
-source "$_SCN_REPO/lib/scenario_budget.sh"
+# shellcheck source=lib/scenario_cheaper.sh
+source "$_SCN_REPO/lib/scenario_cheaper.sh"
 
 # Synthetic prompts written for the playground (see prompts/README.md).
 # shellcheck disable=SC2034 # used by the scenario scripts

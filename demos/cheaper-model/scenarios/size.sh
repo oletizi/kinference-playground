@@ -14,9 +14,9 @@
 #   6. An 80-word prompt, max_tokens 3: small-a (input under).
 #
 # Every step is a required check. max_tokens is set by the client, so it is
-# tested at its exact bound (49 and 50). Kinference's own input-token count
-# for a request is not observable, so the input bound is tested with clear
-# margins (prompts the simulator counted as about 85 and 115 tokens in a
+# tested at its exact bound (49 and 50). The scenario does not read the
+# input-token count the policy matched on, so the input bound is tested with
+# clear margins (prompts the simulator counted as about 85 and 115 tokens in a
 # recorded run on these pins), never at 99 and 100. Before each request
 # every simulator must be idle on a fresh, settled read (wait_idle), and
 # right after it they are read again (idle_still) and their pods compared

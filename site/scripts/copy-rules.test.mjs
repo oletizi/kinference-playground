@@ -87,21 +87,30 @@ test('no public page, demo doc, test or design note names the private research s
 	}
 });
 
-// The cheaper-model budget scenario is held back (in 4 of 7 recorded runs on a
-// kind cluster its refusal step was inconclusive, because a model server's log
-// rotated during the step). The overview and the landing row say so, with the
-// reason; the walkthrough is synced from the demo README, which
-// test/cheaper_model.bats checks. The overview states the observed count word
-// for word as the README does (HELD_SEEN there), never a frequency.
-test('the cheaper-model pages mark the budget scenario as held back', () => {
+// The cheaper-model demo has one scenario, size. Its overview and its landing
+// row describe that scenario only: no latency budget, nothing held back. The
+// walkthrough is synced from the demo README, which test/cheaper_model.bats
+// checks.
+test('the cheaper-model pages describe the size scenario only', () => {
 	const overview = readFileSync(join(docsDir, 'demos', 'cheaper-model', 'overview.md'), 'utf8').replace(/\s+/g, ' ');
-	assert.ok(overview.includes('The budget scenario is held back'), 'the overview does not say the budget scenario is held back');
-	assert.ok(overview.includes('logs rotate'), 'the overview does not give the reason (logs rotate)');
-	const seen = "4 of 7 recorded runs on a kind cluster, step 2 was inconclusive because a worker's log rotated inside the step";
-	assert.ok(overview.includes(seen), `the overview does not state the observed count: ${seen}`);
-	assert.ok(!/\b(usually|often|typically|frequently|mostly|rarely)\b/i.test(overview), 'the overview states a frequency, not the observed count');
+	assert.ok(!/budget/i.test(overview), 'the overview still mentions a budget');
+	assert.ok(!/held back/i.test(overview), 'the overview still says something is held back');
+	assert.ok(overview.includes('under 100 input tokens'), 'the overview does not describe the size rule');
 	const routes = readFileSync(join(siteRoot, 'src', 'components', 'DemoRoutes.astro'), 'utf8');
 	const row = routes.slice(routes.indexOf("title: 'A smaller model for small requests'"));
 	const blurb = row.slice(0, row.indexOf('links:'));
-	assert.ok(/held back/i.test(blurb), 'the landing row for cheaper-model does not say the budget scenario is held back');
+	assert.ok(!/budget/i.test(blurb), 'the landing row for cheaper-model still mentions a budget');
+	assert.ok(!/held back/i.test(blurb), 'the landing row for cheaper-model still says something is held back');
+	assert.ok(/smaller model/i.test(blurb), 'the landing row for cheaper-model does not name the smaller model');
+});
+
+// Kinference is alpha software: the site's own pages make no claims about what
+// a given release can or cannot do. A version appears only as a pin or on a
+// recorded report, and those live in the synced walkthroughs, not here.
+test('hand-written pages and the landing rows carry no Kinference version', () => {
+	const files = [...markdownFiles(docsDir).filter((path) => !/(walkthrough|production-notes|concepts|reference)\.md$/.test(path))];
+	files.push(...readdirSync(join(siteRoot, 'src', 'components')).map((name) => join(siteRoot, 'src', 'components', name)));
+	for (const path of files) {
+		assert.ok(!/alpha\.\d/.test(readFileSync(path, 'utf8')), `${path} names a Kinference version`);
+	}
 });

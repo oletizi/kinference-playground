@@ -10,9 +10,8 @@
 # fill in if it were left out, so the policy in the cluster matches this file.
 #
 # Request size is the chosen heuristic: it is not evidence that a prompt is
-# simple or that the small model suits it. Matching on size stands in for
-# "simple prompts" until semantic classification ships. "Less expensive" is
-# an illustrative assumption: two simulator model names, one called small,
+# simple or that the small model suits it. "Less expensive" is an
+# illustrative assumption: two simulator model names, one called small,
 # establish neither real cost nor equivalent answer quality. Tenants come
 # from the x-tenant header, which the client sets: configured behavior, not
 # authentication.
