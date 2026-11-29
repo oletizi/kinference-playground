@@ -1,0 +1,114 @@
+# cheaper-model: one more simulated model server (llm-d-inference-sim),
+# small-a serving sim-model-small, and its worker set, added to the shared
+# cluster by just demo cheaper-model additions-install (lib/additions.sh
+# fills in the placeholders in braces: NAMESPACE and SIM_IMAGE, from
+# base/pins.env; the kubelet fills in $(POD_IP)). additions-install appends
+# the worker set to the pool's destinations, and additions-remove takes it
+# out again; neither touches the base destinations.
+#
+# "Small" and "less expensive" are illustrative labels: two simulator model
+# names, one called small, establish neither real cost nor equivalent answer
+# quality. The arguments are the base copies' (base/manifests/copy.yaml.tmpl)
+# with the model name changed, so its simulated timings are the copies'. The
+# simulator answers only its own --model name.
+#
+# It carries app.kubernetes.io/component=model-server-copy, as the base
+# copies do, so the scenarios port-forward it and reset its cache with the
+# rest; sleep mode is on for that reason. The timings are simulated and are
+# not performance figures.
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: small-a
+  namespace: ${NAMESPACE}
+  labels:
+    app.kubernetes.io/name: small-a
+    app.kubernetes.io/component: model-server-copy
+    app.kubernetes.io/managed-by: kinference-playground
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: small-a
+  ports:
+    - {name: http, port: 8000, targetPort: 8000, protocol: TCP}
+    - {name: kv-pub, port: 5557, targetPort: 5557, protocol: TCP}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: small-a
+  namespace: ${NAMESPACE}
+  labels:
+    app.kubernetes.io/name: small-a
+    app.kubernetes.io/component: model-server-copy
+    app.kubernetes.io/managed-by: kinference-playground
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: small-a
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: small-a
+        app.kubernetes.io/component: model-server-copy
+        app.kubernetes.io/managed-by: kinference-playground
+    spec:
+      containers:
+        - name: sim
+          image: ${SIM_IMAGE}
+          imagePullPolicy: IfNotPresent
+          args:
+            - --model=sim-model-small
+            - --port=8000
+            - --mode=echo
+            - --max-num-seqs=1
+            - --max-model-len=8192
+            - --latency-calculator=per-token
+            - --prefill-overhead=200ms
+            - --prefill-time-per-token=2ms
+            - --inter-token-latency=100ms
+            - --enable-kvcache
+            - --kv-cache-size=1024
+            - --block-size=16
+            - --zmq-endpoint=tcp://*:5557
+            - --zmq-topic=kv@$(POD_IP):5557@sim-model-small
+            - --use-vllm-map-event-format
+            - --enable-sleep-mode
+            - --enable-request-id-headers
+            - --log-http
+          env:
+            - name: POD_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+            - name: POD_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - name: POD_IP
+              valueFrom: {fieldRef: {fieldPath: status.podIP}}
+            - {name: VLLM_SERVER_DEV_MODE, value: "1"}
+          ports:
+            - {containerPort: 8000, name: http, protocol: TCP}
+            - {containerPort: 5557, name: kv-pub, protocol: TCP}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          readinessProbe:
+            httpGet: {path: /health/ready, port: http}
+            periodSeconds: 5
+---
+apiVersion: kinference.buoyant.io/v1alpha1
+kind: InferenceWorkerSet
+metadata:
+  name: small-a
+  namespace: ${NAMESPACE}
+  labels:
+    app.kubernetes.io/managed-by: kinference-playground
+spec:
+  profile: default
+  serviceRef:
+    name: small-a
+    port: http
+  kvEvents:
+    port: kv-pub
+  models:
+    - {name: sim-model-small}

@@ -1,0 +1,274 @@
+#!/usr/bin/env bash
+# Test stub: a small stateful cluster for the additions tests. The cluster is
+# the JSON file STUB_STATE: {"objects": {"<resource>/<namespace>/<name>": <object>},
+# "linger": {"<pod-name-label>": <reads left>}}. Every call is logged to
+# STUB_CALL_LOG as "kubectl <argv>" (and manifests read from stdin are
+# appended to STUB_CALL_LOG.stdin), like ../fixture-stub.bash. Handled here:
+#
+#   apply [--dry-run=client] -f - -o name
+#                     stores (unless dry-run) every object of a JSON object
+#                     or of YAML documents in the playground templates'
+#                     shape (top-level apiVersion and kind, metadata.name and
+#                     metadata.namespace at two spaces, and for an
+#                     InferencePool the flow-style lines under destinations:),
+#                     and prints kubectl's "<kind>.<group>/<name>" lines
+#   get <res> <name> [-n <ns>] [--ignore-not-found] -o json|name
+#                     the stored object with its conditions (with_status);
+#                     while STUB_STATE's "stale" map holds a count above 0
+#                     for its key, a JSON read reports the conditions at the
+#                     previous generation and takes 1 off the count
+#   get pods -n <ns> -l app.kubernetes.io/name=<n> -o json
+#                     one pod while deployment <n> exists; after it is deleted,
+#                     still one (terminating) pod for STUB_POD_LINGER reads
+#   patch <res> <name> -n <ns> --type json -p <patch>
+#                     add, remove and test operations
+#   delete <res> <name> -n <ns> ...
+#   wait --for=condition=<c> <res>/<name> -n <ns> ...
+#                     a condition the object does not report is Unknown
+#   rollout status deployment/<name> -n <ns> ...
+# for the resource types the playground's manifests hold. Anything else
+# (server-side applies, CRD listings, types it does not store) is answered
+# from fixtures by ../fixture-stub.bash.
+set -u
+STATE="${STUB_STATE:?STUB_STATE not set}"
+STORED=" configmaps services deployments.apps namespaces inferenceworkersets.kinference.buoyant.io inferencepools.kinference.buoyant.io inferenceproviders.kinference.buoyant.io gateways.gateway.networking.k8s.io httproutes.gateway.networking.k8s.io referencegrants.gateway.networking.k8s.io gatewaybackends.gateway.linkerd.io "
+
+args=()
+skip=0
+for a in "$@"; do
+  if [ "$skip" = 1 ]; then skip=0; continue; fi
+  if [ "$a" = --context ]; then skip=1; continue; fi
+  args+=("$a")
+done
+
+delegate() {
+  source "$(dirname "$0")/../fixture-stub.bash"
+  fixture_stub kubectl --context "$@"
+}
+
+logcall() { printf 'kubectl %s\n' "$*" >> "${STUB_CALL_LOG:?STUB_CALL_LOG not set}"; }
+
+# canon <resource-arg>: the stored resource name for a kubectl resource argument.
+canon() {
+  case "$1" in
+    configmap|configmaps|cm) echo configmaps ;;
+    service|services|svc) echo services ;;
+    deployment|deployments|deployment.apps|deployments.apps) echo deployments.apps ;;
+    namespace|namespaces|ns) echo namespaces ;;
+    pod|pods) echo pods ;;
+    inferenceworkerset|inferenceworkersets|inferenceworkerset.kinference.buoyant.io|inferenceworkersets.kinference.buoyant.io)
+      echo inferenceworkersets.kinference.buoyant.io ;;
+    inferencepool|inferencepools|inferencepool.kinference.buoyant.io|inferencepools.kinference.buoyant.io)
+      echo inferencepools.kinference.buoyant.io ;;
+    *) echo "$1" ;;
+  esac
+}
+
+stored() { case "$STORED" in *" $1 "*) return 0 ;; esac; return 1; }
+
+# opt <flag>: the value after <flag> in args.
+opt() {
+  local i
+  for (( i = 0; i < ${#args[@]}; i++ )); do
+    if [ "${args[$i]}" = "$1" ]; then printf '%s\n' "${args[$((i + 1))]:-}"; return 0; fi
+  done
+  return 1
+}
+has() { local a; for a in "${args[@]}"; do [ "$a" = "$1" ] && return 0; done; return 1; }
+
+# with_status [lag]: an object on stdin with metadata.generation (1 if
+# unset) and its computed conditions, each with observedGeneration: the
+# generation minus <lag> (default 0; a stale controller). A worker set,
+# provider and gateway report Ready (Programmed for the gateway), a pool
+# Accepted, and ResolvedRefs only when every worker set it names exists.
+with_status() {
+  jq -c --slurpfile s "$STATE" --argjson lag "${1:-0}" '. as $o
+    | ($s[0].objects) as $all
+    | .metadata.generation = (.metadata.generation // 1)
+    | (.metadata.generation - $lag) as $og
+    | def c($t; $v): {type: $t, status: $v, observedGeneration: $og};
+      if .kind == "InferenceWorkerSet" or .kind == "InferenceProvider" then .status = {conditions: [c("Ready"; "True")]}
+      elif .kind == "Gateway" then .status = {conditions: [c("Programmed"; "True")]}
+      elif .kind == "InferencePool" then
+        ([.spec.destinations[]? | select(.kind == "InferenceWorkerSet")
+          | "inferenceworkersets.kinference.buoyant.io/\($o.metadata.namespace)/\(.name)"
+          | $all[.] != null] | all) as $ok
+        | .status = {conditions: [c("Accepted"; "True"),
+            c("ResolvedRefs"; (if $ok then "True" else "False" end))]}
+      else . end'
+}
+
+# kname <object-json>: kubectl -o name for an object.
+kname() {
+  jq -r '(.apiVersion | if test("/") then "." + split("/")[0] else "" end) as $g
+    | "\(.kind | ascii_downcase)\($g)/\(.metadata.name)"' <<<"$1"
+}
+
+# key <object-json>: the state key of an object.
+key() {
+  jq -r '(.apiVersion | if test("/") then "." + split("/")[0] else "" end) as $g
+    | "\(.kind | ascii_downcase)s\($g)/\(.metadata.namespace // "")/\(.metadata.name)"' <<<"$1"
+}
+
+# yaml_objects: the YAML documents on stdin as JSON objects, one per line.
+yaml_objects() {
+  awk '
+    function flush() {
+      if (kind != "") {
+        printf "%s\t%s\t%s\t%s\t%s\n", api, kind, name, ns, dests
+      }
+      api = ""; kind = ""; name = ""; ns = ""; dests = ""; inmeta = 0; indest = 0
+    }
+    /^---[ \t]*$/ { flush(); next }
+    /^[ \t]*#/ { next }
+    /^apiVersion:/ { api = $2; next }
+    /^kind:/ { kind = $2; next }
+    /^metadata:/ { inmeta = 1; next }
+    /^[^ ]/ { inmeta = 0; indest = 0 }
+    inmeta && /^  name:/ { if (name == "") name = $2; next }
+    inmeta && /^  namespace:/ { ns = $2; next }
+    /^  destinations:/ { indest = 1; next }
+    indest && /^    - \{/ {
+      line = $0; sub(/^    - \{/, "", line); sub(/\}[ \t]*$/, "", line)
+      n = split(line, parts, ",")
+      dk = ""; dn = ""; dns = ""
+      for (i = 1; i <= n; i++) {
+        p = parts[i]; gsub(/^ +| +$/, "", p)
+        split(p, kv, ": ")
+        if (kv[1] == "kind") dk = kv[2]
+        if (kv[1] == "name") dn = kv[2]
+        if (kv[1] == "namespace") dns = kv[2]
+      }
+      dests = dests (dests == "" ? "" : ";") dk "|" dn "|" dns
+      next
+    }
+    END { flush() }
+  ' | while IFS=$'\t' read -r api kind name ns dests; do
+    jq -nc --arg a "$api" --arg k "$kind" --arg n "$name" --arg s "$ns" --arg d "$dests" '
+      {apiVersion: $a, kind: $k, metadata: ({name: $n} + (if $s == "" then {} else {namespace: $s} end))}
+      + (if $k == "InferencePool" then {spec: {destinations: ($d | split(";") | map(select(. != "")
+          | split("|") | {kind: .[0], name: .[1]} + (if .[2] == "" then {} else {namespace: .[2]} end)))}}
+         else {} end)'
+  done
+}
+
+put() { # put <key> <object-json>: store it; a changed spec bumps metadata.generation.
+  local tmp="$STATE.tmp"
+  jq -c --arg k "$1" --argjson o "$2" '.objects[$k] as $old
+    | ($old.metadata.generation // 0) as $g
+    | .objects[$k] = ($o | .metadata.generation =
+        (if $old != null and $old.spec == $o.spec then $g else $g + 1 end))' "$STATE" > "$tmp" && mv "$tmp" "$STATE"
+}
+
+verb="${args[0]:-}"
+case "$verb" in
+  apply)
+    if has --server-side; then delegate "$@"; fi
+    logcall "$*"
+    input="$(cat)"
+    printf '%s\n' "$input" >> "$STUB_CALL_LOG.stdin"
+    dry=0; if has --dry-run=client; then dry=1; fi
+    if [ "$(printf '%s' "$input" | tr -d ' \t\n' | head -c 1)" = "{" ]; then
+      objs="$(jq -c . <<<"$input")"
+    else
+      objs="$(yaml_objects <<<"$input")"
+    fi
+    [ -n "$objs" ] || { echo "error: no objects passed to apply" >&2; exit 1; }
+    while read -r o; do
+      [ -n "$o" ] || continue
+      if [ "$dry" = 0 ]; then put "$(key "$o")" "$o"; fi
+      printf '%s\n' "$(kname "$o")"
+    done <<<"$objs"
+    exit 0 ;;
+  get)
+    res="$(canon "${args[1]:-}")"
+    if [ "$res" = pods ] && sel="$(opt -l)"; then
+      logcall "$*"
+      ns="$(opt -n)"; label="${sel#app.kubernetes.io/name=}"
+      if jq -e --arg k "deployments.apps/$ns/$label" '.objects[$k] != null' "$STATE" > /dev/null; then
+        jq -n --arg n "$label" '{items: [{metadata: {name: ($n + "-pod")}, status: {podIP: "10.0.0.9"}}]}'
+        exit 0
+      fi
+      left="$(jq -r --arg l "$label" '.linger[$l] // 0' "$STATE")"
+      if [ "$left" -gt 0 ]; then
+        jq -c --arg l "$label" '.linger[$l] -= 1' "$STATE" > "$STATE.tmp" && mv "$STATE.tmp" "$STATE"
+        jq -n --arg n "$label" '{items: [{metadata: {name: ($n + "-pod"), deletionTimestamp: "2026-01-01T00:00:00Z"}}]}'
+      else
+        echo '{"items": []}'
+      fi
+      exit 0
+    fi
+    stored "$res" || delegate "$@"
+    logcall "$*"
+    name="${args[2]:-}"; ns="$(opt -n || true)"
+    o="$(jq -c --arg k "$res/$ns/$name" '.objects[$k] // empty' "$STATE")"
+    if [ -z "$o" ]; then
+      has --ignore-not-found && exit 0
+      echo "Error from server (NotFound): $res \"$name\" not found" >&2
+      exit 1
+    fi
+    case "$(opt -o)" in
+      name) kname "$o" ;;
+      json)
+        lag=0
+        left="$(jq -r --arg k "$res/$ns/$name" '.stale[$k] // 0' "$STATE")"
+        if [ "$left" -gt 0 ]; then
+          lag=1
+          jq -c --arg k "$res/$ns/$name" '.stale[$k] -= 1' "$STATE" > "$STATE.tmp" && mv "$STATE.tmp" "$STATE"
+        fi
+        with_status "$lag" <<<"$o" ;;
+      *) echo "stub: unsupported output for get" >&2; exit 1 ;;
+    esac
+    exit 0 ;;
+  patch)
+    res="$(canon "${args[1]:-}")"
+    stored "$res" || delegate "$@"
+    logcall "$*"
+    name="${args[2]:-}"; ns="$(opt -n)"; p="$(opt -p)"
+    [ "$(opt --type)" = json ] || { echo "stub: only --type json patches" >&2; exit 1; }
+    out="$(jq -c --arg k "$res/$ns/$name" --argjson p "$p" '
+      def path_of: ltrimstr("/") | split("/") | map(if test("^[0-9]+$") then tonumber else . end);
+      if .objects[$k] == null then error("not found") else . end
+      | .objects[$k].metadata.generation = ((.objects[$k].metadata.generation // 1) + 1)
+      | .objects[$k] = (reduce $p[] as $op (.objects[$k];
+          ($op.path | path_of) as $pa
+          | if $op.op == "add" then
+              (if $pa[-1] == "-" then setpath($pa[:-1]; (getpath($pa[:-1]) // []) + [$op.value])
+               else error("stub: add only appends") end)
+            elif $op.op == "remove" then
+              (if getpath($pa) == null then error("remove: no such path") else delpaths([$pa]) end)
+            elif $op.op == "test" then
+              (if getpath($pa) == $op.value then . else error("the test operation failed") end)
+            else error("stub: unsupported op") end))' "$STATE" 2>&1)" ||
+      { echo "Error from server: $out" >&2; exit 1; }
+    printf '%s\n' "$out" > "$STATE"
+    echo "inferencepool.kinference.buoyant.io/$name patched"
+    exit 0 ;;
+  delete)
+    res="$(canon "${args[1]:-}")"
+    stored "$res" || delegate "$@"
+    logcall "$*"
+    name="${args[2]:-}"; ns="$(opt -n || true)"
+    jq -c --arg k "$res/$ns/$name" --arg r "$res" --arg n "$name" --argjson l "${STUB_POD_LINGER:-0}" '
+      (if .objects[$k] != null and $r == "deployments.apps" then .linger[$n] = $l else . end)
+      | del(.objects[$k])' "$STATE" > "$STATE.tmp" && mv "$STATE.tmp" "$STATE"
+    exit 0 ;;
+  wait)
+    target="${args[2]:-}"; res="$(canon "${target%%/*}")"; name="${target#*/}"
+    stored "$res" || delegate "$@"
+    ns="$(opt -n)"
+    o="$(jq -c --arg k "$res/$ns/$name" '.objects[$k] // empty' "$STATE")"
+    [ -n "$o" ] || delegate "$@"
+    logcall "$*"
+    cond="${args[1]#--for=condition=}"
+    s="$(with_status <<<"$o" | jq -r --arg c "$cond" '[.status.conditions[]? | select(.type == $c) | .status][0] // "Unknown"')"
+    [ "$s" = True ] && exit 0
+    echo "error: timed out waiting for the condition on $target" >&2
+    exit 1 ;;
+  rollout)
+    target="${args[2]:-}"; name="${target#deployment/}"; ns="$(opt -n)"
+    jq -e --arg k "deployments.apps/$ns/$name" '.objects[$k] != null' "$STATE" > /dev/null || delegate "$@"
+    logcall "$*"
+    exit 0 ;;
+esac
+delegate "$@"

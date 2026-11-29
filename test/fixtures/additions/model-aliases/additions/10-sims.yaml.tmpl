@@ -1,0 +1,64 @@
+# Test fixture for test/additions.bats: two simulators, shortened. The real
+# demo's additions are in demos/model-aliases/additions/.
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alias-x
+  namespace: ${NAMESPACE}
+  labels:
+    app.kubernetes.io/name: alias-x
+    app.kubernetes.io/component: model-server-copy
+    app.kubernetes.io/managed-by: kinference-playground
+spec:
+  selector:
+    app.kubernetes.io/name: alias-x
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alias-x
+  namespace: ${NAMESPACE}
+  labels:
+    app.kubernetes.io/name: alias-x
+    app.kubernetes.io/component: model-server-copy
+    app.kubernetes.io/managed-by: kinference-playground
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: alias-x
+  template:
+    spec:
+      containers:
+        - {name: sim, image: "${SIM_IMAGE}"}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alias-y
+  namespace: ${NAMESPACE}
+  labels:
+    app.kubernetes.io/name: alias-y
+    app.kubernetes.io/component: model-server-copy
+    app.kubernetes.io/managed-by: kinference-playground
+spec:
+  selector:
+    app.kubernetes.io/name: alias-y
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alias-y
+  namespace: ${NAMESPACE}
+  labels:
+    app.kubernetes.io/name: alias-y
+    app.kubernetes.io/component: model-server-copy
+    app.kubernetes.io/managed-by: kinference-playground
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: alias-y
+  template:
+    spec:
+      containers:
+        - {name: sim, image: "${SIM_IMAGE}"}

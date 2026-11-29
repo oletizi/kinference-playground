@@ -1,0 +1,66 @@
+set shell := ["bash", "-cu"]
+
+# Every recipe first refuses a config.local.env or .state/ left in any
+# demo directory (this one or another) by the earlier per-demo layout: both now sit at the playground
+# root (lib/paths.sh), shared by every demo, and the shared cluster setup is
+# in base/.
+
+# List this demo's targets
+default:
+    @bash -c 'source ../../lib/common.sh; source ../../lib/paths.sh; pg_refuse_old_layout .'
+    @just --justfile {{justfile()}} --list
+
+# Create config.local.env from the example if absent, then print the effective config
+config:
+    @bash -c 'source ../../lib/common.sh; source ../../lib/paths.sh; pg_refuse_old_layout .; root="$(pg_root)"; if [ ! -f "$root/config.local.env" ]; then cp "$(pg_base_dir)/config.example.env" "$root/config.local.env" || die "cannot create $root/config.local.env"; echo "Created config.local.env at the playground root ($root) from base/config.example.env; edit it for your environment." >&2; fi; source ../../lib/config.sh; config_load "$root"; config_print'
+
+# Check prerequisites for the configured provider and install kinfctl to .state/bin
+prereqs:
+    @bash -c 'source ../../lib/common.sh; source ../../lib/paths.sh; pg_refuse_old_layout .; source ../../lib/config.sh; source ../../lib/prereqs.sh; config_load "$(pg_root)"; prereqs_check; bin="$(pg_state_dir)/bin"; kinfctl_install "$bin"; log "prerequisites ok for provider $PROVIDER; kinfctl at $bin/kinfctl"'
+
+# Create (or reuse) the cluster for the configured provider; kubeconfig in .state/kubeconfig for VMs
+cluster-up:
+    @bash -c 'source ../../lib/common.sh; source ../../lib/paths.sh; pg_refuse_old_layout .; source ../../lib/config.sh; source ../../lib/prereqs.sh; source ../../lib/provider.sh; config_load "$(pg_root)"; prereqs_check; provider_up'
+
+# Install Gateway API, the gateway, Kinference, the simulators and the provider stand-in, and wait until ready
+install:
+    @bash -c 'source ../../lib/common.sh; source ../../lib/paths.sh; pg_refuse_old_layout .; source ../../lib/config.sh; source ../../lib/prereqs.sh; source ../../lib/provider.sh; source ../../lib/install.sh; config_load "$(pg_root)"; ctx="$(provider_context)" || exit 1; kc="$(provider_kubeconfig)" || exit 1; if [ -n "$kc" ]; then export KUBECONFIG="$kc"; fi; install_all "$ctx"'
+
+# Exit 0 ok, 1 kinfctl findings, 2 kinfctl could not check the input, 3 the playground's own error (the highest wins).
+# (just --list shows only the comment line directly above a recipe.)
+# Check a policy file with kinfctl, alone and then against the installed pool; prints kinfctl's own output
+policy-check FILE="policies/provider-burst.yaml":
+    @bash -c 'source ../../lib/common.sh; source ../../lib/paths.sh; pg_refuse_old_layout .; source ../../lib/config.sh; source ../../lib/prereqs.sh; source ../../lib/provider.sh; source ../../lib/policy.sh; config_load "$(pg_root)"; ctx="$(provider_context)" || exit 1; kc="$(provider_kubeconfig)" || exit 1; if [ -n "$kc" ]; then export KUBECONFIG="$kc"; fi; rc=0; r=0; log "kinfctl check $1, the policy alone:"; policy_check "$1" || rc=$?; log "kinfctl check $1, against pool $POLICY_POOL in context $ctx:"; policy_check "$1" "$ctx" || r=$?; if [ "$r" -gt "$rc" ]; then rc=$r; fi; exit "$rc"' policy-check "{{FILE}}"
+
+# Check a policy file against the pool, apply it, attach it to the pool and wait until it is in effect
+policy-apply FILE="policies/provider-burst.yaml":
+    @bash -c 'source ../../lib/common.sh; source ../../lib/paths.sh; pg_refuse_old_layout .; source ../../lib/config.sh; source ../../lib/prereqs.sh; source ../../lib/provider.sh; source ../../lib/policy.sh; config_load "$(pg_root)"; ctx="$(provider_context)" || exit 1; kc="$(provider_kubeconfig)" || exit 1; if [ -n "$kc" ]; then export KUBECONFIG="$kc"; fi; policy_apply "$ctx" "$1"' policy-apply "{{FILE}}"
+
+# Show the provider and context, what the playground installed, readiness, and the policy in effect (changes nothing)
+status:
+    @bash -c 'source ../../lib/common.sh; source ../../lib/paths.sh; pg_refuse_old_layout .; source ../../lib/config.sh; source ../../lib/prereqs.sh; source ../../lib/provider.sh; source ../../lib/policy.sh; source ../../lib/status.sh; config_load "$(pg_root)"; ctx="$(provider_context)" || exit 1; kc="$(provider_kubeconfig)" || exit 1; if [ -n "$kc" ]; then export KUBECONFIG="$kc"; fi; status_print "$ctx"' status
+
+# Exit 0 only when every required check passed; capability findings never change it.
+# Run the provider-burst scenario and print its report
+run SCENARIO="provider-burst":
+    @bash -c 'source ../../lib/common.sh; source ../../lib/paths.sh; pg_refuse_old_layout .; source ../../lib/config.sh; source ../../lib/prereqs.sh; source ../../lib/provider.sh; source ../../lib/scenario_run.sh; scn_check_name . "$1"; config_load "$(pg_root)"; ctx="$(provider_context)" || exit 1; kc="$(provider_kubeconfig)" || exit 1; if [ -n "$kc" ]; then export KUBECONFIG="$kc"; fi; exec bash "scenarios/$1.sh" "$ctx"' run "{{SCENARIO}}"
+
+# Install this demo's additions to the shared cluster: provider-burst has none (it uses the base install's copies and provider stand-in)
+additions-install:
+    @bash -c 'source ../../lib/common.sh; source ../../lib/paths.sh; pg_refuse_old_layout .; [ ! -e additions ] || die "provider-burst has an additions/ directory, but this recipe installs none; use lib/additions.sh"; log "provider-burst has no additions: nothing to install (it uses the base install)"'
+
+# Remove this demo's additions from the shared cluster: provider-burst has none
+additions-remove:
+    @bash -c 'source ../../lib/common.sh; source ../../lib/paths.sh; pg_refuse_old_layout .; [ ! -e additions ] || die "provider-burst has an additions/ directory, but this recipe removes none; use lib/additions.sh"; log "provider-burst has no additions: nothing to remove"'
+
+# Print a policy file's spec.rules, its routing rules (run policy-check on the file first)
+listing FILE="policies/provider-burst.yaml":
+    @bash -c 'source ../../lib/common.sh; source ../../lib/paths.sh; pg_refuse_old_layout .; exec ../../scripts/print-listing.sh "$1"' listing "{{FILE}}"
+
+# Delete everything install and policy-apply recorded, and nothing else
+uninstall:
+    @bash -c 'source ../../lib/common.sh; source ../../lib/paths.sh; pg_refuse_old_layout .; source ../../lib/config.sh; source ../../lib/prereqs.sh; source ../../lib/provider.sh; source ../../lib/install.sh; config_load "$(pg_root)"; ctx="$(provider_context)" || exit 1; kc="$(provider_kubeconfig)" || exit 1; if [ -n "$kc" ]; then export KUBECONFIG="$kc"; fi; uninstall_all "$ctx"'
+
+# Delete the playground VM (PROVIDER=existing: deletes nothing)
+cluster-down:
+    @bash -c 'source ../../lib/common.sh; source ../../lib/paths.sh; pg_refuse_old_layout .; source ../../lib/config.sh; source ../../lib/prereqs.sh; source ../../lib/provider.sh; config_load "$(pg_root)"; provider_down'

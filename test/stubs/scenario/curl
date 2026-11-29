@@ -13,7 +13,8 @@
 #   '%{http_code}' write as curl does.
 #
 # A request whose x-request-id contains "-busy-" is held open: "<pid> <id>"
-# is appended to STUB_HOLD_PIDS and it sleeps until killed.
+# is appended to STUB_HOLD_PIDS and it sleeps until killed (unless
+# STUB_BUSY_ANSWER is set: then it is answered like any other request).
 method="" out="" hdr="" fmt="" data="" url="" fail=0 rid="" tenant=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -39,8 +40,14 @@ printf 'curl %s %s rid=%s tenant=%s data=%s\n' "$method" "$url" "$rid" "$tenant"
 
 case "$rid" in
   *-busy-*)
-    echo "$$ $rid" >> "${STUB_HOLD_PIDS:?STUB_HOLD_PIDS not set}"
-    exec sleep 300 ;;
+    # STUB_BUSY_ANSWER set: answer it from fixtures after a short pause
+    # instead, so a replenishing hold's loops can be seen re-sending.
+    if [ -n "${STUB_BUSY_ANSWER:-}" ]; then
+      sleep 0.05
+    else
+      echo "$$ $rid" >> "${STUB_HOLD_PIDS:?STUB_HOLD_PIDS not set}"
+      exec sleep 300
+    fi ;;
 esac
 
 key="$method ${url#http://}"

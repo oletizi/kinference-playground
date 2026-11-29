@@ -43,8 +43,8 @@ setup() {
   SOCKDIR="$(mktemp -d /tmp/kpgt.XXXXXX)"
   export LIBVIRT_RETRY_DELAY=0 PROVIDER_SOCKET_DIR="$SOCKDIR"
   DEMO="$WORK/demo"; mkdir -p "$DEMO"
-  ln -s "$REPO_ROOT/demos/routing-policy/cluster" "$DEMO/cluster"
-  cp "$REPO_ROOT/demos/routing-policy/pins.env" "$DEMO/pins.env"
+  ln -s "$REPO_ROOT/base/cluster" "$DEMO/cluster"
+  cp "$REPO_ROOT/base/pins.env" "$DEMO/pins.env"
   export PROVIDER_DEMO_DIR="$DEMO" HOME="$WORK/home"
   mkdir -p "$HOME"
   # libvirt tools that only log their calls (with the ssh host when run

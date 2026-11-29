@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # cache-vs-load: whether a cached prefix moves Kinference's choice, and how
-# the busy rule overrides it. Run it with: just run cache-vs-load
+# the busy rule overrides it. Run it with: just demo routing-policy run cache-vs-load
 #
 #   1. Both copies idle, caches reset. Copy A is warmed directly (not through
 #      the gateway) with a long prompt P. P is sent through the gateway:

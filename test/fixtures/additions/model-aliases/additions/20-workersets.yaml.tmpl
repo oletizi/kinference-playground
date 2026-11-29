@@ -1,0 +1,25 @@
+# Test fixture for test/additions.bats: the two simulators' worker sets.
+---
+apiVersion: kinference.buoyant.io/v1alpha1
+kind: InferenceWorkerSet
+metadata:
+  name: alias-x
+  namespace: ${NAMESPACE}
+  labels:
+    app.kubernetes.io/managed-by: kinference-playground
+spec:
+  serviceRef: {name: alias-x, port: http}
+  models:
+    - {name: sim-alias-x, aliases: [chat, chat-shared]}
+---
+apiVersion: kinference.buoyant.io/v1alpha1
+kind: InferenceWorkerSet
+metadata:
+  name: alias-y
+  namespace: ${NAMESPACE}
+  labels:
+    app.kubernetes.io/managed-by: kinference-playground
+spec:
+  serviceRef: {name: alias-y, port: http}
+  models:
+    - {name: sim-alias-y, aliases: [chat-shared]}

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # broken-policy: kinfctl check against deliberate mistakes, with kinfctl's
-# own diagnostics printed as it wrote them. Run it with: just run broken-policy
+# own diagnostics printed as it wrote them. Run it with: just demo routing-policy run broken-policy
 #
 # Each file in policies/mistakes/ is checked against the installed pool (the
 # pool context is what lets kinfctl see a model name no destination serves).

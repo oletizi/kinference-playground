@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Test stub: a fixed clock for the two formats the scenario library reads
+# (epoch seconds and a UTC time), so request ids and log times are known to a
+# test in advance. Any other call goes to the real date.
+case "$*" in
+  "+%s") echo "${STUB_NOW_EPOCH:-1795576128}" ;;
+  "-u +%Y-%m-%dT%H:%M:%SZ") echo "${STUB_NOW_UTC:-2026-11-25T03:09:30Z}" ;;
+  *) exec /bin/date "$@" ;;
+esac

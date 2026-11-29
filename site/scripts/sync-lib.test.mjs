@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, mkdtempSync } from 'node:fs';
+import { readFileSync, mkdtempSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,15 +10,26 @@ import { transformDoc, parsePins, pinsTable, fillTemplate, fencedYaml } from './
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(here, '..', '..');
 const demoDir = join(repoRoot, 'demos', 'routing-policy');
+const baseDir = join(repoRoot, 'base');
 const GH = 'https://github.com/oletizi/kinference-playground/blob/main';
 
 const opts = {
 	slug: 'routing-policy',
 	title: 'Walkthrough',
 	description: 'Every step of the demo.',
-	sitePageBySrc: { 'README.md': 'walkthrough', 'PRODUCTION-NOTES.md': 'production-notes' },
+	siteUrlByRepoPath: {
+		'demos/routing-policy/README.md': '/demos/routing-policy/walkthrough/',
+		'demos/routing-policy/PRODUCTION-NOTES.md': '/demos/routing-policy/production-notes/',
+	},
 	ghBase: GH,
 };
+
+/** demoDirs: every directory under demos/, the playground's demos. */
+function demoDirs() {
+	return readdirSync(join(repoRoot, 'demos'))
+		.filter((name) => statSync(join(repoRoot, 'demos', name)).isDirectory())
+		.sort();
+}
 
 test('strips the first H1 and prepends frontmatter', () => {
 	const out = transformDoc('# Routing policy with Kinference\n\nBody text.\n', opts);
@@ -76,6 +87,19 @@ test('rewrites an angle-bracket link target', () => {
 	assert.ok(out.includes('[x](</demos/routing-policy/production-notes/>)'), out);
 });
 
+test("rewrites a link to another demo's doc to that demo's page", () => {
+	const out = transformDoc('# T\n\nSee [pins](../routing-policy/README.md#pinned-versions).\n', {
+		...opts,
+		slug: 'provider-burst',
+	});
+	assert.ok(out.includes('[pins](/demos/routing-policy/walkthrough/#pinned-versions)'), out);
+});
+
+test('adds a next label to the frontmatter when given', () => {
+	const out = transformDoc('# T\n\nBody.\n', { ...opts, next: 'Model aliases: overview' });
+	assert.ok(out.includes('\nnext: "Model aliases: overview"\n---\n'), out);
+});
+
 test('a relative link in raw HTML fails naming it', () => {
 	assert.throws(() => transformDoc('# T\n\n<a href="PRODUCTION-NOTES.md">notes</a>\n', opts), /PRODUCTION-NOTES\.md/);
 });
@@ -114,7 +138,7 @@ test('strips quotes from pin values', () => {
 });
 
 test('keeps the comment above a pin', () => {
-	const pins = parsePins(readFileSync(join(demoDir, 'pins.env'), 'utf8'));
+	const pins = parsePins(readFileSync(join(baseDir, 'pins.env'), 'utf8'));
 	const gw = pins.find((p) => p.key === 'GATEWAY_CHART_VERSION');
 	assert.ok(gw, 'GATEWAY_CHART_VERSION parsed');
 	assert.ok(!gw.comment.includes('\n'), gw.comment);
@@ -123,7 +147,7 @@ test('keeps the comment above a pin', () => {
 });
 
 test('omits sha256 pins', () => {
-	const table = pinsTable(parsePins(readFileSync(join(demoDir, 'pins.env'), 'utf8')));
+	const table = pinsTable(parsePins(readFileSync(join(baseDir, 'pins.env'), 'utf8')));
 	assert.ok(!table.includes('GWAPI_STANDARD_INSTALL_SHA256'), table);
 	assert.match(table, /\| `KINFERENCE_VERSION` \| `0\.1\.0-alpha\.8` \|/);
 });
@@ -147,9 +171,47 @@ test('fencedYaml closes the fence when the file has no trailing newline', () => 
 test('missing source doc throws naming the path', () => {
 	const empty = mkdtempSync(join(tmpdir(), 'sync-empty-'));
 	const r = spawnSync(process.execPath, [join(here, 'sync-docs.mjs')], {
-		env: { ...process.env, SYNC_DEMO_DIR: empty },
+		env: { ...process.env, SYNC_DEMOS_DIR: empty, SYNC_OUT_DIR: mkdtempSync(join(tmpdir(), 'sync-out-')) },
 		encoding: 'utf8',
 	});
 	assert.notEqual(r.status, 0);
 	assert.match(r.stderr, /README\.md/);
+});
+
+test('DEMOS matches the demo directories', async () => {
+	const { DEMOS } = await import('./demos.mjs');
+	assert.deepEqual(DEMOS.map((d) => d.slug).sort(), demoDirs());
+});
+
+test('sync generates a walkthrough per demo', () => {
+	const out = mkdtempSync(join(tmpdir(), 'sync-out-'));
+	const r = spawnSync(process.execPath, [join(here, 'sync-docs.mjs')], {
+		env: { ...process.env, SYNC_OUT_DIR: out },
+		encoding: 'utf8',
+	});
+	assert.equal(r.status, 0, r.stderr);
+	for (const slug of demoDirs()) {
+		const walkthrough = join(out, slug, 'walkthrough.md');
+		assert.ok(existsSync(walkthrough), `no walkthrough for ${slug}`);
+		assert.match(readFileSync(walkthrough, 'utf8'), /^---\ntitle: "[^"]+: walkthrough"\n/, walkthrough);
+		const notes = existsSync(join(repoRoot, 'demos', slug, 'PRODUCTION-NOTES.md'));
+		assert.equal(existsSync(join(out, slug, 'production-notes.md')), notes, `${slug} production notes`);
+	}
+});
+
+test("each demo's title names its sidebar group, landing row and pages", async () => {
+	const { DEMOS } = await import('./demos.mjs');
+	const config = readFileSync(join(here, '..', 'astro.config.mjs'), 'utf8');
+	const routes = readFileSync(join(here, '..', 'src', 'components', 'DemoRoutes.astro'), 'utf8');
+	DEMOS.forEach((demo, i) => {
+		assert.ok(config.includes(`label: '${demo.title}'`), `no sidebar group "${demo.title}"`);
+		assert.ok(routes.includes(`title: '${demo.title}'`), `no landing row "${demo.title}"`);
+		const overview = readFileSync(join(here, '..', 'src', 'content', 'docs', 'demos', demo.slug, 'overview.md'), 'utf8');
+		assert.ok(overview.includes(`\ntitle: '${demo.title}: overview'\n`), `${demo.slug} overview title`);
+		if (i > 0) {
+			const before = DEMOS[i - 1];
+			const last = before.notes ? 'production notes' : 'walkthrough';
+			assert.ok(overview.includes(`\nprev: '${before.title}: ${last}'\n`), `${demo.slug} overview prev label`);
+		}
+	});
 });

@@ -8,8 +8,10 @@ extension:
   tenantHeader: x-tenant
 config:
   metrics:
-    # Tenants that get their own label on Kinference's metrics.
-    tenant_labels: [research]
+    # Tenants that get their own label on Kinference's metrics. Kinference
+    # counts any tenant not listed here as "default", so every tenant a demo
+    # sends is listed: these values are shared by every demo.
+    tenant_labels: [research, burst-app, burst-restricted, alias-app, batch-jobs, batch-interactive, cheap-app]
 # JSON logs, with Kinference's per-request observation events (debug level);
 # the rest of the log level is the chart's default.
 logLevel: "kinference=info,kinference::observation=debug,dynamo_kv_router::indexer::radix_tree=error,dynamo_kv_router=warn"

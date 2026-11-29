@@ -5,16 +5,42 @@
 # lib/policy.sh, lib/scenario.sh and lib/findings.sh, with config_load done
 # and the demo's pins.env sourced); do not execute.
 #
-#   scn_check_name <name>        die unless <name> is a scenario, listing them
+#   scn_check_name <demo-dir> <name>
+#                                die unless <name> is one of the demo's
+#                                scenarios (its scenarios/*.sh but prelude.sh),
+#                                listing them
+#   scn_require_additions <demo-dir>
+#                                die, naming what is missing and
+#                                "just demo <name> additions-install", unless
+#                                the demo's additions are installed
+#                                (additions_present, lib/additions.sh; needs
+#                                SCN_CTX from the demo's prelude). Every
+#                                scenario that needs additions starts with it
 #   scn_header <scenario> <ctx>  print the report header and stop unless
 #                                the example policy is in effect
 #                                (scn_require_example_policy)
+#   scn_header_policy <scenario> <ctx> <label> <name> <spec-sha256> <demo> <file>
+#                                the same for a demo whose scenarios describe
+#                                another pinned policy (scn_require_policy)
+#   scn_header_no_policy <scenario> <ctx> <demo>
+#                                the same for a demo whose scenarios need no
+#                                policy attached (scn_require_no_policy)
+#   scn_require_no_policy <ctx> <demo>
+#                                print that no policy is in effect; die,
+#                                changing nothing, if the pool's
+#                                spec.policyRef names anything, naming it and
+#                                "just demo <demo> policy-detach". It never
+#                                detaches another demo's policy itself.
 #   scn_require_example_policy <ctx>
 #                                print the policy in effect; die unless it is
 #                                the shipped example policy (the pinned name and
 #                                spec hash below, not whatever the file now
 #                                holds), attached to the pool and adopted by
 #                                Kinference
+#   scn_require_policy <ctx> <label> <name> <spec-sha256> <demo> <file>
+#                                the same check for any pinned policy: <label>
+#                                names it in messages ("example policy"),
+#                                <file> is its path in demos/<demo>/
 #   scn_preconds <state>...      settled when every state is settled (a queue
 #                                or idle wait) or verified (a warm or reset);
 #                                anything else: changed. The one place a
@@ -67,11 +93,21 @@
 #                                finding or an unscored observation for the
 #                                summary (in the scenario's
 #                                own shell, not in $(...))
+#   scn_decision_delta <before> <after>
+#                                from two decision_outcomes reads, each
+#                                series that moved and by how much ("<labels>
+#                                +<n>", joined by "; "), a series new in
+#                                <after> counted from 0; "no outcome moved"
+#                                if none did. Shown next to a step, never
+#                                scored, never a per-request receipt
 #   scn_summary                  print every required check and finding;
 #                                return 0 only when every required check
 #                                passed. Findings never change the result.
 
-SCN_NAMES=(busy-copies cache-vs-load broken-policy)
+_SCN_RUN_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/additions.sh
+source "$_SCN_RUN_LIB/additions.sh"
+
 # The example policy as shipped: its name and the sha256 of its spec, hashed as
 # policy_in_effect hashes the live object (the spec as sorted compact JSON).
 # The scenarios' explanations describe this policy's rules (the queue limit
@@ -85,6 +121,27 @@ SCN_EXAMPLE_SPEC_SHA256=12afb7204702e729ce27b1aadefc8878e0f0dac553ca3adfb19f3040
 # shellcheck disable=SC2034 # used by the scenario scripts
 SCN_RESEARCH_RULE=sensitive-workloads-stay-local
 
+# The provider-burst policy as shipped (demos/provider-burst/policies/
+# provider-burst.yaml), pinned the same way; test/provider_burst.bats checks
+# this hash against that file. Its one rule, which a burst-restricted request
+# is refused by when every copy is busy.
+# shellcheck disable=SC2034 # used by the provider-burst scenario
+SCN_BURST_NAME=provider-burst
+# shellcheck disable=SC2034
+SCN_BURST_SPEC_SHA256=ff0349edf44fe826e3622b47d3f846f4132e9e7257599bae1eec4595fa26ca5f
+# shellcheck disable=SC2034
+SCN_BURST_RULE=burst-to-provider
+
+# The batch-headroom policy as shipped (demos/batch-headroom/policies/
+# batch-headroom.yaml), pinned the same way (test/batch_headroom.bats), and
+# the rule a batch-jobs request is refused by when no copy has room.
+# shellcheck disable=SC2034 # used by the batch-headroom scenario
+SCN_BATCH_NAME=batch-headroom
+# shellcheck disable=SC2034
+SCN_BATCH_SPEC_SHA256=62886f898d46181e36ac09e217399ddf7bdd30b428bbe1d127dfb3082386cdcb
+# shellcheck disable=SC2034
+SCN_BATCH_RULE=batch-needs-headroom
+
 _SCN_REQ_NAMES=()
 _SCN_REQ_VERDICTS=()
 _SCN_FIND_NAMES=()
@@ -93,11 +150,27 @@ _SCN_OBS_NAMES=()
 _SCN_OBS_DISPS=()
 
 scn_check_name() {
-  local n
-  for n in "${SCN_NAMES[@]}"; do
-    if [ "${1:-}" = "$n" ]; then return 0; fi
+  local dir="${1:-}" want="${2:-}" f n names=""
+  [ "$#" -eq 2 ] && [ -n "$dir" ] || die "usage: scn_check_name <demo-dir> <name>"
+  [ -d "$dir/scenarios" ] || die "no scenarios directory in $dir"
+  for f in "$dir"/scenarios/*.sh; do
+    [ -f "$f" ] || continue
+    n="$(basename "$f" .sh)"
+    [ "$n" != prelude ] || continue
+    if [ -n "$want" ] && [ "$want" = "$n" ]; then return 0; fi
+    names+="${names:+ }$n"
   done
-  die "unknown scenario '${1:-}'; the scenarios are: ${SCN_NAMES[*]} (just run <scenario>)"
+  [ -n "$names" ] || die "$dir/scenarios holds no scenario scripts"
+  die "unknown scenario '$want'; the scenarios are: $names (just demo $(basename "$(cd "$dir" && pwd)") run <scenario>)"
+}
+
+scn_require_additions() {
+  local dir="${1:-}" demo out
+  [ "$#" -eq 1 ] && [ -n "$dir" ] || die "usage: scn_require_additions <demo-dir>"
+  [ -n "${SCN_CTX:-}" ] || die "scn_require_additions: SCN_CTX is not set; source the demo's scenarios/prelude.sh first"
+  demo="$(_add_demo "$dir")" || exit 1
+  if out="$(additions_present "$SCN_CTX" "$dir" 2>&1)"; then return 0; fi
+  die "this scenario needs $demo's additions, which are not all installed: $(printf '%s' "$out" | tr '\n' ';' | sed 's/;/; /g'). Install them with: just demo $demo additions-install"
 }
 
 # _scn_field <key> <key=value lines>: the value of <key>, or "unknown".
@@ -107,27 +180,65 @@ _scn_field() {
   printf '%s\n' "${v:-unknown}"
 }
 
-scn_require_example_policy() {
-  local ctx="${1:-}" wname="$SCN_EXAMPLE_NAME" wsha="$SCN_EXAMPLE_SPEC_SHA256" pie name sha att adp
-  [ -n "$ctx" ] || die "usage: scn_require_example_policy <kube-context>"
+scn_require_policy() {
+  local ctx="${1:-}" label="${2:-}" wname="${3:-}" wsha="${4:-}" demo="${5:-}" file="${6:-}" pie name sha att adp
+  [ "$#" -eq 6 ] && [ -n "$ctx" ] && [ -n "$label" ] && [ -n "$wname" ] && [ -n "$wsha" ] && [ -n "$demo" ] && [ -n "$file" ] ||
+    die "usage: scn_require_policy <kube-context> <label> <name> <spec-sha256> <demo> <policy-file>"
   pie="$(policy_in_effect "$ctx")" || exit 1
   name="$(_scn_field name "$pie")"; sha="$(_scn_field spec_sha256 "$pie")"
   att="$(_scn_field attached "$pie")"; adp="$(_scn_field adopted "$pie")"
   printf 'policy in effect: %s (spec sha256 %s), attached=%s adopted=%s\n' "$name" "$sha" "$att" "$adp"
   if [ "$name" = "$wname" ] && [ "$sha" = "$wsha" ] && [ "$att" = yes ] && [ "$adp" = yes ]; then
-    printf 'The example policy (%s, spec sha256 %s) is in effect: attached to pool %s and adopted by Kinference\n' "$wname" "$wsha" "$POLICY_POOL"
+    printf 'The %s (%s, spec sha256 %s) is in effect: attached to pool %s and adopted by Kinference\n' "$label" "$wname" "$wsha" "$POLICY_POOL"
     return 0
   fi
-  die "the scenarios run only while the example policy as shipped (policy $wname, spec sha256 $wsha) is attached to pool $POLICY_POOL and adopted by Kinference: their explanations describe its rules, so they do not run against an edited or different policy. In effect now: $name (spec sha256 $sha, attached=$att, adopted=$adp). To restore the example policy, from the top of the playground run: git checkout -- demos/routing-policy/policies/example-policy.yaml, then: just demo routing-policy policy-apply"
+  die "the scenarios run only while the $label as shipped (policy $wname, spec sha256 $wsha) is attached to pool $POLICY_POOL and adopted by Kinference: their explanations describe its rules, so they do not run against an edited or different policy. In effect now: $name (spec sha256 $sha, attached=$att, adopted=$adp). To restore the $label, from the top of the playground run: git checkout -- demos/$demo/$file, then: just demo $demo policy-apply $file"
+}
+
+scn_require_no_policy() {
+  local ctx="${1:-}" demo="${2:-}" pool raw
+  [ "$#" -eq 2 ] && [ -n "$ctx" ] && [ -n "$demo" ] || die "usage: scn_require_no_policy <kube-context> <demo>"
+  _policy_need_ns scn_require_no_policy
+  pool="$(_policy_read_pool "$ctx")" || exit 1
+  raw="$(_policy_ref_raw "$pool")" || die "cannot read spec.policyRef of pool $POLICY_POOL"
+  if [ -z "$raw" ]; then
+    printf 'policy in effect: none (pool %s has no spec.policyRef)\n' "$POLICY_POOL"
+    return 0
+  fi
+  die "the $demo scenarios run only while no policy is attached to pool $POLICY_POOL: with no policyRef Kinference does basic model routing, aliases included, and that is what they show. In effect now: $raw. The scenario changed nothing, and it never detaches another demo's policy itself. Detach it (the policy stays in the cluster; its demo's policy-apply attaches it again) with: just demo $demo policy-detach"
+}
+
+scn_header_no_policy() {
+  [ "$#" -eq 3 ] && [ -n "$1" ] && [ -n "$2" ] && [ -n "$3" ] ||
+    die "usage: scn_header_no_policy <scenario> <kube-context> <demo>"
+  _scn_header_lines "$1" "$2"
+  scn_require_no_policy "$2" "$3"
+}
+
+scn_require_example_policy() {
+  [ -n "${1:-}" ] || die "usage: scn_require_example_policy <kube-context>"
+  scn_require_policy "$1" "example policy" "$SCN_EXAMPLE_NAME" "$SCN_EXAMPLE_SPEC_SHA256" routing-policy policies/example-policy.yaml
+}
+
+# _scn_header_lines <scenario> <ctx>: the report's first two lines.
+_scn_header_lines() {
+  [ -n "${KINFERENCE_VERSION:-}" ] || die "KINFERENCE_VERSION is not set; source the demo's pins.env first"
+  printf '== scenario %s (context %s, namespace %s)\n' "$1" "$2" "$NAMESPACE"
+  printf 'Kinference %s. The model servers are simulators: every timing here is simulated, not a measurement of real inference.\n' "$KINFERENCE_VERSION"
 }
 
 scn_header() {
   local name="${1:-}" ctx="${2:-}"
   [ -n "$name" ] && [ -n "$ctx" ] || die "usage: scn_header <scenario> <kube-context>"
-  [ -n "${KINFERENCE_VERSION:-}" ] || die "KINFERENCE_VERSION is not set; source the demo's pins.env first"
-  printf '== scenario %s (context %s, namespace %s)\n' "$name" "$ctx" "$NAMESPACE"
-  printf 'Kinference %s. The model servers are simulators: every timing here is simulated, not a measurement of real inference.\n' "$KINFERENCE_VERSION"
+  _scn_header_lines "$name" "$ctx"
   scn_require_example_policy "$ctx"
+}
+
+scn_header_policy() {
+  [ "$#" -eq 7 ] && [ -n "$1" ] && [ -n "$2" ] ||
+    die "usage: scn_header_policy <scenario> <kube-context> <label> <name> <spec-sha256> <demo> <policy-file>"
+  _scn_header_lines "$1" "$2"
+  scn_require_policy "$2" "$3" "$4" "$5" "$6" "$7"
 }
 
 scn_preconds() {
@@ -243,6 +354,22 @@ scn_step5_observation() {
   else
     echo "observed: Kinference picked $d5; $control; reported, not scored"
   fi
+}
+
+scn_decision_delta() {
+  [ "$#" -eq 2 ] || die "usage: scn_decision_delta <before> <after>"
+  SCN_BEFORE="$1" SCN_AFTER="$2" awk 'BEGIN {
+      nb = split(ENVIRON["SCN_BEFORE"], b, "\n"); for (i = 1; i <= nb; i++) if (split(b[i], f, " ") == 2) pre[f[1]] = f[2]
+      na = split(ENVIRON["SCN_AFTER"], a, "\n"); out = ""
+      for (i = 1; i <= na; i++) {
+        if (split(a[i], f, " ") != 2) continue
+        d = f[2] - ((f[1] in pre) ? pre[f[1]] : 0)
+        if (d == 0) continue
+        lab = f[1]; sub(/^[^{]*/, "", lab); if (lab == "") lab = "{}"
+        out = out (out == "" ? "" : "; ") lab " " (d > 0 ? "+" : "") d
+      }
+      print (out == "" ? "no outcome moved" : out)
+    }' || die "scn_decision_delta: cannot compare the decision outcomes"
 }
 
 scn_required() {

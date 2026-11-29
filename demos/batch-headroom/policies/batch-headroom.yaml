@@ -1,0 +1,55 @@
+# The batch-headroom policy. `just demo batch-headroom listing` prints its
+# spec.rules (scripts/print-listing.sh).
+#
+# Batch work is marked by tenant, never by qos: requests from the batch-jobs
+# tenant (the x-tenant header, which the client sets) are batch work. They
+# are served only by a local copy with room to spare: a copy with more than
+# two queued prompts is dropped, the remaining copy with the lowest predicted
+# time to first token is chosen, and when no copy is left the request is
+# rejected (onEmpty: Reject). Requests from the batch-interactive tenant are
+# served by a local copy, the one with the lowest predicted time to first
+# token, with nothing excluded; its onEmpty: Reject is the value Kinference
+# would fill in if it were left out, stated so the policy in the cluster
+# matches this file. Requests no rule matches are served locally
+# (unmatched: ServeLocal).
+#
+# QoS in Kinference 0.1.0-alpha.8 is one setting for the whole deployment
+# (the chart's extension.qos value), not a per-request field, so this policy
+# does not match on qos.
+#
+# The namespace is left out on purpose: the playground applies the policy in
+# NAMESPACE from config.local.env, next to the pool it is attached to.
+apiVersion: kinference.buoyant.io/v1alpha1
+kind: InferencePolicy
+metadata:
+  name: batch-headroom
+spec:
+  unmatched: ServeLocal
+  rules:
+    - name: batch-needs-headroom
+      matches:
+        - tenant: batch-jobs
+      route:
+        consider:
+          - models: { fromRequest: true }
+            backends: { type: Local }
+        exclude:
+          - name: no-headroom
+            drop:
+              backend: { type: Local }
+              queuedPrompts: { greaterThan: 2 }
+        select:
+          - type: Local
+            minimize: PredictedTTFT
+        onEmpty: Reject
+    - name: interactive
+      matches:
+        - tenant: batch-interactive
+      route:
+        consider:
+          - models: { fromRequest: true }
+            backends: { type: Local }
+        select:
+          - type: Local
+            minimize: PredictedTTFT
+        onEmpty: Reject

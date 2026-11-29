@@ -23,6 +23,7 @@ setup() {
   GW="127.0.0.1:$GW_PORT/v1/chat/completions"
   copy_pod copy-a "$POD_A" "$IP_A"
   copy_pod copy-b "$POD_B" "$IP_B"
+  simulators copy-a copy-b
   printf 'a prompt\n' > "$WORK/prompt.txt"
 }
 
@@ -47,6 +48,13 @@ copy_pod() {
   reply kubectl "get pods -n kpg -l app.kubernetes.io/name=$1 -o json" \
     "$(jq -n --arg n "$2" --arg ip "$3" '{items: [{metadata: {name: $n, uid: ("uid-" + $n)},
       status: {podIP: $ip, containerStatuses: [{restartCount: 0}]}}]}')"
+}
+
+# simulators <name>...: the playground simulators (Deployments labelled
+# app.kubernetes.io/component=model-server-copy) in namespace kpg.
+simulators() {
+  reply kubectl "get deployments -n kpg -l app.kubernetes.io/component=model-server-copy -o json" \
+    "$(printf '%s\n' "$@" | jq -R '{metadata: {name: .}}' | jq -sc '{items: .}')"
 }
 
 # curl_key <METHOD> <url-without-scheme>: the fixture path for that call.
@@ -85,10 +93,12 @@ kinference_worker_queued_prompts_mean30s{model=\"sim-model\",worker=\"$IP_A:8000
 kinference_worker_queued_prompts_mean30s{model=\"sim-model\",worker=\"$IP_B:8000\"} $3" "$1"
 }
 
-# smetrics <port> <n> [queries]: the n-th read of a copy's /metrics; with no
-# queries, the counter has no sample yet (a copy that served nothing).
+# smetrics <port> <n> [queries]: the n-th read of a copy's /metrics (idle:
+# nothing waiting or running); with no queries, the counter has no sample
+# yet (a copy that served nothing).
 smetrics() {
-  local body='vllm:num_requests_waiting{model_name="sim-model"} 0'
+  local body='vllm:num_requests_waiting{model_name="sim-model"} 0
+vllm:num_requests_running{model_name="sim-model"} 0'
   if [ -n "${3:-}" ]; then body="$body
 vllm:prefix_cache_queries_total{model_name=\"sim-model\"} $3"; fi
   answer GET "127.0.0.1:$1/metrics" "$body" "$2"

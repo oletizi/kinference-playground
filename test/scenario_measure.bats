@@ -103,6 +103,7 @@ reset_fixtures() { # <blocks> <copy-b is_sleeping>
   for p in 41001 41002; do
     answer POST "127.0.0.1:$p/sleep" ""
     answer POST "127.0.0.1:$p/wake_up" ""
+    smetrics "$p" 1
   done
   answer GET 127.0.0.1:41001/is_sleeping '{"is_sleeping":false}'
   answer GET 127.0.0.1:41002/is_sleeping "{\"is_sleeping\":$2}"
@@ -136,6 +137,88 @@ kinference_index_workers 0"
   assert_status 1
   assert_output_has "/sleep"
   assert_output_has "copy-b"
+}
+
+@test "reset_caches refuses while a simulator has running requests" {
+  reset_fixtures 0 false
+  answer GET 127.0.0.1:41002/metrics 'vllm:num_requests_waiting{model_name="sim-model"} 0
+vllm:num_requests_running{model_name="sim-model"} 1' 1
+  scn "$RUNNER; reset_caches"
+  assert_status 1
+  assert_output_has "copy-b"
+  assert_output_has "running 1"
+  assert_output_lacks "copy-a (waiting"
+  refute_log "/sleep"
+  refute_log "/wake_up"
+}
+
+@test "reset_caches refuses while a simulator has waiting requests, naming every busy one" {
+  reset_fixtures 0 false
+  answer GET 127.0.0.1:41001/metrics 'vllm:num_requests_waiting{model_name="sim-model"} 2
+vllm:num_requests_running{model_name="sim-model"} 1' 1
+  answer GET 127.0.0.1:41002/metrics 'vllm:num_requests_waiting{model_name="sim-model"} 3
+vllm:num_requests_running{model_name="sim-model"} 0' 1
+  scn "$RUNNER; reset_caches"
+  assert_status 1
+  assert_output_has "copy-a (waiting 2, running 1)"
+  assert_output_has "copy-b (waiting 3, running 0)"
+  refute_log "/sleep"
+}
+
+@test "reset_caches sleeps every playground simulator in the namespace" {
+  simulators copy-a copy-b small-a
+  reset_fixtures 0 false
+  answer POST 127.0.0.1:41006/sleep ""
+  answer POST 127.0.0.1:41006/wake_up ""
+  answer GET 127.0.0.1:41006/is_sleeping '{"is_sleeping":false}'
+  smetrics 41006 1
+  scn "$RUNNER; reset_caches"
+  assert_status 0
+  assert_eq verified "${lines[${#lines[@]}-1]}"
+  assert_log "kubectl --context ctx-a -n kpg port-forward --address 127.0.0.1 svc/small-a :8000"
+  local p
+  for p in 41001 41002 41006; do
+    assert_log "curl POST http://127\.0\.0\.1:$p/sleep"
+    assert_log "curl POST http://127\.0\.0\.1:$p/wake_up"
+  done
+  assert_output_has "3 of 3 simulators awake"
+}
+
+@test "warm expects the warmed count, not one" {
+  local p
+  reset_fixtures 0 false
+  for p in 41001 41002; do
+    # Read 1: reset_caches' busy check; 2 and 3: warm's before and after.
+    smetrics "$p" 2
+    smetrics "$p" 3 805
+    answer POST "127.0.0.1:$p/v1/chat/completions" '{"usage":{"prompt_tokens":805,"completion_tokens":1}}'
+  done
+  answer GET 127.0.0.1:49001/metrics "kinference_index_blocks 0
+kinference_index_workers 0" 1
+  answer GET 127.0.0.1:49001/metrics "kinference_index_blocks 50
+kinference_index_workers 1" 2
+  answer GET 127.0.0.1:49001/metrics "kinference_index_blocks 100
+kinference_index_workers 2" 3
+  scn "$RUNNER; reset_caches; warm copy-a '$WORK/prompt.txt'; warm copy-b '$WORK/prompt.txt'"
+  assert_status 0
+  assert_eq "verified verified verified" "$(printf '%s\n' "${lines[@]}" | grep -x -E 'verified|unverified' | tr '\n' ' ' | sed 's/ $//')"
+  assert_output_has "for 2 worker(s) (need 2: the simulators warmed since the last reset)"
+  rm -f "$STUB_FIXTURES"/curl/*
+  reset_fixtures 0 false
+  for p in 41001 41002; do
+    smetrics "$p" 2
+    smetrics "$p" 3 805
+    answer POST "127.0.0.1:$p/v1/chat/completions" '{"usage":{"prompt_tokens":805,"completion_tokens":1}}'
+  done
+  answer GET 127.0.0.1:49001/metrics "kinference_index_blocks 0
+kinference_index_workers 0" 1
+  answer GET 127.0.0.1:49001/metrics "kinference_index_blocks 50
+kinference_index_workers 1" 2
+  # Two warmed, one indexed: not what two warms leave.
+  answer GET 127.0.0.1:49001/metrics "kinference_index_blocks 100
+kinference_index_workers 1" 3
+  scn "$RUNNER; reset_caches; warm copy-a '$WORK/prompt.txt'; warm copy-b '$WORK/prompt.txt'"
+  assert_eq unverified "${lines[${#lines[@]}-1]}"
 }
 
 @test "copies_membership: each copy's pod, uid, restarts and IP" {

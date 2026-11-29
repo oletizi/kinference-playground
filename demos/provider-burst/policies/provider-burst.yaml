@@ -1,0 +1,47 @@
+# The provider-burst policy. `just demo provider-burst listing` prints its
+# spec.rules (scripts/print-listing.sh).
+#
+# Requests from the burst-app and burst-restricted tenants (the x-tenant
+# header) may be served by the local simulator copies or by the provider
+# stand-in. A copy with more than two queued prompts is dropped. A local copy
+# is chosen first, the one with the lowest predicted time to first token; the
+# provider stand-in is chosen only when no local copy is left (burst to
+# cloud). For burst-restricted the provider stand-in is dropped too, so when
+# every copy is busy its request is rejected rather than sent off the cluster
+# (fail closed). Requests no rule matches are served locally
+# (unmatched: ServeLocal).
+#
+# The namespace is left out on purpose: the playground applies the policy in
+# NAMESPACE from config.local.env, next to the pool it is attached to.
+apiVersion: kinference.buoyant.io/v1alpha1
+kind: InferencePolicy
+metadata:
+  name: provider-burst
+spec:
+  unmatched: ServeLocal
+  rules:
+    - name: burst-to-provider
+      matches:
+        - tenant: burst-app
+        - tenant: burst-restricted
+      route:
+        consider:
+          - models: { fromRequest: true }
+            backends: { type: Local }
+          - models: { fromRequest: true }
+            backends: { type: Provider }
+        exclude:
+          - name: avoid-busy-replicas
+            drop:
+              backend: { type: Local }
+              queuedPrompts: { greaterThan: 2 }
+          - name: restricted-stays-local
+            if: { tenant: burst-restricted }
+            drop:
+              backend: { type: Provider }
+        select:
+          - type: Local
+            minimize: PredictedTTFT
+          - type: Provider
+            order: [provider-standin]
+        onEmpty: Reject

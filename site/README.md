@@ -16,18 +16,18 @@ Astro 7.4 needs Node 22.23.4 or newer (`engines` in `package.json`). The `just` 
 
 ## Where the pages come from
 
-Each demo's long docs have one source of truth: the files under `demos/<demo>/`. `scripts/sync-docs.mjs` runs before `dev` and `build` and generates these pages. They are git-ignored, so edit the source, not the page.
+Each demo's long docs have one source of truth: the files under `demos/<demo>/`. `scripts/sync-docs.mjs` runs before `dev` and `build` and generates these pages for every demo listed in `scripts/demos.mjs` (a test checks that list matches the directories under `demos/`). They are git-ignored, so edit the source, not the page.
 
 | Page | Generated from |
 | --- | --- |
-| Walkthrough | `demos/routing-policy/README.md` |
-| Production notes | `demos/routing-policy/PRODUCTION-NOTES.md` |
-| Concepts | `src/templates/routing-policy-concepts.md`, with the example policy filled in from `demos/routing-policy/policies/example-policy.yaml` |
-| Reference | `src/templates/routing-policy-reference.md`, with the version table filled in from `demos/routing-policy/pins.env` |
+| Walkthrough (every demo) | `demos/<demo>/README.md` |
+| Production notes (demos that have them) | `demos/<demo>/PRODUCTION-NOTES.md` |
+| Concepts (routing policy) | `src/templates/routing-policy-concepts.md`, with the example policy filled in from `demos/routing-policy/policies/example-policy.yaml` |
+| Reference (routing policy) | `src/templates/routing-policy-reference.md`, with the version table filled in from `base/pins.env` |
 
-Relative links in the demo docs become site pages where one exists, and GitHub URLs otherwise. A missing source file fails the build with its path.
+Relative links in the demo docs become site pages where one exists (including another demo's walkthrough or production notes), and GitHub URLs otherwise. A missing source file fails the build with its path.
 
-The Overview page (`src/content/docs/demos/routing-policy/overview.md`) and the landing page (`src/content/docs/index.mdx`) are written by hand.
+Each demo's Overview page (`src/content/docs/demos/<demo>/overview.md`) and the landing page (`src/content/docs/index.mdx`, with its demo rows in `src/components/DemoRoutes.astro`) are written by hand. A new demo needs an entry in `scripts/demos.mjs`, a sidebar group in `astro.config.mjs`, an overview and a landing row; the tests fail until all four exist.
 
 After `astro build`, `scripts/check-links.mjs` checks that every site link lands on a page and that every `#anchor` on it exists. A broken link fails the build.
 

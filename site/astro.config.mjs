@@ -8,7 +8,7 @@ export default defineConfig({
 	integrations: [
 		starlight({
 			title: 'kinference-playground',
-			description: 'Runnable demos for Kinference routing policies on Kubernetes, with simulated model servers.',
+			description: 'Runnable Kinference demos on one Kubernetes cluster, with simulated model servers.',
 			favicon: '/favicon.svg',
 			// Long lines wrap inside the code panel, keeping their indent; copy still copies the original.
 			expressiveCode: { defaultProps: { wrap: true, preserveIndent: true } },
@@ -28,16 +28,47 @@ export default defineConfig({
 					href: 'https://github.com/oletizi/kinference-playground',
 				},
 			],
-			// One group per demo; a new demo adds a group.
+			// One group per demo, in the landing page's order; a new demo adds a group
+			// (test/site_config.bats checks every directory under demos/ has one).
+			// Page titles start with the demo's title, so the items carry short labels.
 			sidebar: [
 				{
 					label: 'Routing policy',
 					items: [
-						'demos/routing-policy/overview',
-						'demos/routing-policy/concepts',
-						'demos/routing-policy/walkthrough',
-						'demos/routing-policy/reference',
-						'demos/routing-policy/production-notes',
+						{ label: 'Overview', slug: 'demos/routing-policy/overview' },
+						{ label: 'Concepts', slug: 'demos/routing-policy/concepts' },
+						{ label: 'Walkthrough', slug: 'demos/routing-policy/walkthrough' },
+						{ label: 'Reference', slug: 'demos/routing-policy/reference' },
+						{ label: 'Production notes', slug: 'demos/routing-policy/production-notes' },
+					],
+				},
+				{
+					label: 'Burst to a provider',
+					items: [
+						{ label: 'Overview', slug: 'demos/provider-burst/overview' },
+						{ label: 'Walkthrough', slug: 'demos/provider-burst/walkthrough' },
+						{ label: 'Production notes', slug: 'demos/provider-burst/production-notes' },
+					],
+				},
+				{
+					label: 'Model aliases',
+					items: [
+						{ label: 'Overview', slug: 'demos/model-aliases/overview' },
+						{ label: 'Walkthrough', slug: 'demos/model-aliases/walkthrough' },
+					],
+				},
+				{
+					label: 'Batch work where there is room',
+					items: [
+						{ label: 'Overview', slug: 'demos/batch-headroom/overview' },
+						{ label: 'Walkthrough', slug: 'demos/batch-headroom/walkthrough' },
+					],
+				},
+				{
+					label: 'A smaller model for small requests',
+					items: [
+						{ label: 'Overview', slug: 'demos/cheaper-model/overview' },
+						{ label: 'Walkthrough', slug: 'demos/cheaper-model/walkthrough' },
 					],
 				},
 			],

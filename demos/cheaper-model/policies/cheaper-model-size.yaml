@@ -1,0 +1,52 @@
+# The cheaper-model demo's size policy. `just demo cheaper-model listing`
+# prints its spec.rules (scripts/print-listing.sh).
+#
+# A cheap-app request that is small on both counts, a prompt of fewer than
+# 100 input tokens (as Kinference counts them) and max_tokens under 50, is
+# served by the small model, sim-model-small (the simulator small-a). Any
+# other cheap-app request falls through to rule standard and keeps the model
+# it asked for. Requests no rule matches are served locally (unmatched:
+# ServeLocal). Each rule states onEmpty: Reject, the value Kinference would
+# fill in if it were left out, so the policy in the cluster matches this file.
+#
+# Request size is the chosen heuristic: it is not evidence that a prompt is
+# simple or that the small model suits it. Matching on size stands in for
+# "simple prompts" until semantic classification ships. "Less expensive" is
+# an illustrative assumption: two simulator model names, one called small,
+# establish neither real cost nor equivalent answer quality. Tenants come
+# from the x-tenant header, which the client sets: configured behavior, not
+# authentication.
+#
+# The namespace is left out on purpose: the playground applies the policy in
+# NAMESPACE from config.local.env, next to the pool it is attached to.
+apiVersion: kinference.buoyant.io/v1alpha1
+kind: InferencePolicy
+metadata:
+  name: cheaper-model-size
+spec:
+  unmatched: ServeLocal
+  rules:
+    - name: small-requests
+      matches:
+        - tenant: cheap-app
+          inputTokens: { lessThan: 100 }
+          maxTokens: { lessThan: 50 }
+      route:
+        consider:
+          - models: { names: [sim-model-small] }
+            backends: { type: Local }
+        select:
+          - type: Local
+            minimize: PredictedTTFT
+        onEmpty: Reject
+    - name: standard
+      matches:
+        - tenant: cheap-app
+      route:
+        consider:
+          - models: { fromRequest: true }
+            backends: { type: Local }
+        select:
+          - type: Local
+            minimize: PredictedTTFT
+        onEmpty: Reject

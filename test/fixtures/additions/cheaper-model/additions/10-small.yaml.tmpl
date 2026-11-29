@@ -1,0 +1,45 @@
+# Test fixture for test/additions.bats: one simulator and its worker set,
+# shortened. The real demo's additions are in demos/cheaper-model/additions/.
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: small-a
+  namespace: ${NAMESPACE}
+  labels:
+    app.kubernetes.io/name: small-a
+    app.kubernetes.io/component: model-server-copy
+    app.kubernetes.io/managed-by: kinference-playground
+spec:
+  selector:
+    app.kubernetes.io/name: small-a
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: small-a
+  namespace: ${NAMESPACE}
+  labels:
+    app.kubernetes.io/name: small-a
+    app.kubernetes.io/component: model-server-copy
+    app.kubernetes.io/managed-by: kinference-playground
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: small-a
+  template:
+    spec:
+      containers:
+        - {name: sim, image: "${SIM_IMAGE}"}
+---
+apiVersion: kinference.buoyant.io/v1alpha1
+kind: InferenceWorkerSet
+metadata:
+  name: small-a
+  namespace: ${NAMESPACE}
+  labels:
+    app.kubernetes.io/managed-by: kinference-playground
+spec:
+  serviceRef: {name: small-a, port: http}
+  models:
+    - {name: sim-model-small}

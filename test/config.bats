@@ -126,7 +126,7 @@ lima_cfg() {
 }
 
 @test "config.example.env is valid for the default lima provider" {
-  cp "$REPO_ROOT/demos/routing-policy/config.example.env" "$DEMO/config.local.env"
+  cp "$REPO_ROOT/base/config.example.env" "$DEMO/config.local.env"
   run_cfg 'config_print'
   [ "$status" -eq 0 ]
   assert_output_has "PROVIDER=lima"
@@ -144,7 +144,7 @@ lima_cfg() {
 }
 
 @test "config.example.env with PROVIDER=existing dies naming KUBE_CONTEXT" {
-  cp "$REPO_ROOT/demos/routing-policy/config.example.env" "$DEMO/config.local.env"
+  cp "$REPO_ROOT/base/config.example.env" "$DEMO/config.local.env"
   printf 'PROVIDER=existing\n' >> "$DEMO/config.local.env"
   run_cfg
   [ "$status" -eq 1 ]

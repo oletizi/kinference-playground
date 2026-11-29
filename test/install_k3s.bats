@@ -19,7 +19,7 @@ teardown() { rm -rf "$WORK"; }
 
 install_k3s() {
   run env PATH="$FAKEBIN:/usr/bin:/bin" INSTALL_K3S_VERSION=v1.37.2+k3s1 \
-    bash "$REPO_ROOT/demos/routing-policy/cluster/install-k3s.sh"
+    bash "$REPO_ROOT/base/cluster/install-k3s.sh"
 }
 
 @test "install-k3s passes when no Gateway API CRD exists" {

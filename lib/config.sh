@@ -26,11 +26,17 @@ _config_require() {
   fi
 }
 
+# _config_demo_name: print the demo the recipe runs in (every recipe runs in
+# demos/<name>/), or <demo> when the working directory is not a demo's.
+_config_demo_name() {
+  if [ "$(basename "$(dirname "$PWD")")" = demos ]; then basename "$PWD"; else printf '<demo>\n'; fi
+}
+
 config_load() {
   local dir="${1:-}" file key
   [ -n "$dir" ] || die "config_load: demo directory argument is required"
   file="$dir/config.local.env"
-  [ -f "$file" ] || die "config.local.env not found in $dir; run 'just config' to create it from config.example.env"
+  [ -f "$file" ] || die "config.local.env not found in $dir; run 'just demo $(_config_demo_name) config' from the playground root to create it from base/config.example.env"
 
   # Ignore stale values from the caller's environment.
   for key in "${CONFIG_KEYS[@]}"; do unset "$key"; done

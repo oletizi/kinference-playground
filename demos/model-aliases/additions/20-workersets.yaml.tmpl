@@ -1,0 +1,45 @@
+# model-aliases: one worker set per alias simulator (10-sims.yaml.tmpl).
+# alias-x serves sim-alias-x under the aliases chat and chat-shared; alias-y
+# serves sim-alias-y under chat-shared. A request for chat can reach only
+# alias-x, one for sim-alias-x only alias-x, and one for chat-shared either
+# set. just demo model-aliases additions-install appends both worker sets to
+# the pool's destinations (lib/additions.sh), and additions-remove takes them
+# out again; neither touches the base destinations.
+#
+# No InferencePolicy: with the pool's spec.policyRef unset, Kinference does
+# basic model routing, aliases included (the InferencePool CRD's description
+# of policyRef).
+---
+apiVersion: kinference.buoyant.io/v1alpha1
+kind: InferenceWorkerSet
+metadata:
+  name: alias-x
+  namespace: ${NAMESPACE}
+  labels:
+    app.kubernetes.io/managed-by: kinference-playground
+spec:
+  profile: default
+  serviceRef:
+    name: alias-x
+    port: http
+  kvEvents:
+    port: kv-pub
+  models:
+    - {name: sim-alias-x, aliases: [chat, chat-shared]}
+---
+apiVersion: kinference.buoyant.io/v1alpha1
+kind: InferenceWorkerSet
+metadata:
+  name: alias-y
+  namespace: ${NAMESPACE}
+  labels:
+    app.kubernetes.io/managed-by: kinference-playground
+spec:
+  profile: default
+  serviceRef:
+    name: alias-y
+    port: http
+  kvEvents:
+    port: kv-pub
+  models:
+    - {name: sim-alias-y, aliases: [chat-shared]}

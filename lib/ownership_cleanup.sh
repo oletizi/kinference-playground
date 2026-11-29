@@ -22,6 +22,9 @@
 # If there is any refusal, it deletes nothing, lists every refusal and exits
 # non-zero.
 #
+# Entries of the form pool-destination/<demo>/<workerset> stand for a
+# destination in the pool, not an object: deleting the pool removes them.
+#
 # Otherwise it deletes, in order:
 #   1. other recorded objects, newest first, each with foreground cascading
 #      (custom resources go while their controllers still run, so nothing is
@@ -237,6 +240,8 @@ own_cleanup() {
       helmrelease/*) releases+=("${e#helmrelease/}") ;;
       namespace/*) [ "${e#namespace/}" = "$NAMESPACE" ] || namespaces+=("${e#namespace/}") ;;
       crd/*) crds+=("${e#crd/}") ;;
+      # A destination in the pool, not an object: it goes with the pool.
+      pool-destination/*) ;;
       *) others+=("$e") ;;
     esac
   done <<<"$rec"

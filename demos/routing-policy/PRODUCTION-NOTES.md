@@ -74,7 +74,7 @@ documentation. This page describes only where this playground departs from one.
 
 ## Pinned alpha versions
 
-- **Shortcut.** The pins in [`pins.env`](pins.env) are alpha releases of Kinference and
+- **Shortcut.** The pins in [`base/pins.env`](../../base/pins.env) are alpha releases of Kinference and
   the gateway charts (and kinfctl), chosen because the playground was verified with them.
   Policy field names and behaviour may differ in other releases.
 - **Instead.** Choose versions on the support and stability guarantees of the release
