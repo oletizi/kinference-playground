@@ -5,6 +5,12 @@
 #                                without the playground's record (a conflict)
 #   own_record <ctx> <entry>...  add entries to the ownership record (needs NAMESPACE)
 #   own_record_uid <ctx> <entry> <uid>  record an entry with the uid of the object created
+#   own_record_owned <ctx> <owner> <entry>...
+#                                record entries tagged with an owner (a demo's
+#                                additions, lib/additions.sh)
+#   own_owned <ctx> <owner>      print the entries tagged <owner>, in record order
+#   own_forget <ctx> <entry>...  drop entries (and their uid and owner lines)
+#                                from the record, once what they stand for is gone
 #   own_cleanup <ctx>            delete only recorded objects (lib/ownership_cleanup.sh)
 #
 # PROVIDER=existing means a dedicated, disposable cluster: the playground does
@@ -24,10 +30,19 @@
 #   <resource>/<name>                   any other cluster-scoped object
 # e.g. crd/inferencepolicies.kinference.buoyant.io,
 #      inferencepolicies.kinference.buoyant.io/kpg/route-by-model.
+# One more form stands for no object of its own:
+#   pool-destination/<demo>/<workerset>  a destination a demo's additions
+#                                       added to the pool (lib/additions.sh);
+#                                       cleanup skips it, since the pool goes
+#                                       with its own entry
 # Its data key "uids", when present, holds "<entry> <uid>" lines: the uid of
 # an object policy-apply created (own_record_uid). Such an entry stands only
 # for the object with that uid; cleanup refuses a same-named object with
 # another uid (deleted and created again outside the playground).
+# Its data key "owners", when present, holds "<entry> <owner>" lines: the
+# demo whose additions created the entry (own_record_owned). An entry with
+# no owner line belongs to the base install. A demo's additions remove only
+# the entries tagged with its name.
 
 # --- Inventory: what install creates (one place; install and cleanup reuse it) ---
 
@@ -121,6 +136,8 @@ _own_read_cm() {
     die "ConfigMap $OWN_RECORD_NAME in namespace $ns has no data.entries"
   jq -e '(.data.uids // "") | type == "string"' >/dev/null <<<"$json" ||
     die "ConfigMap $OWN_RECORD_NAME in namespace $ns has a data.uids that is not text"
+  jq -e '(.data.owners // "") | type == "string"' >/dev/null <<<"$json" ||
+    die "ConfigMap $OWN_RECORD_NAME in namespace $ns has a data.owners that is not text"
   printf '%s\n' "$json"
 }
 
@@ -225,7 +242,7 @@ own_record() {
   done
   # Everything already recorded: leave the ConfigMap untouched.
   [ "$added" = 1 ] || return 0
-  _own_write "$ctx" "$rec" "$_OWN_UIDS"
+  _own_write "$ctx" "$rec" "$_OWN_UIDS" "$_OWN_OWNERS"
 }
 
 # own_record_uid <ctx> <entry> <uid>: record <entry> (if it is not yet) and the
@@ -244,32 +261,36 @@ own_record_uid() {
   while read -r e u; do
     if [ -n "$e" ] && [ "$e" != "$entry" ]; then kept+="$e $u"$'\n'; fi
   done <<<"$_OWN_UIDS"
-  _own_write "$ctx" "$rec" "$kept$entry $uid"
+  _own_write "$ctx" "$rec" "$kept$entry $uid" "$_OWN_OWNERS"
 }
 
-# _own_load <ctx>: read the record in NAMESPACE once into _OWN_REC (entries)
-# and _OWN_UIDS ("<entry> <uid>" lines).
+# _own_load <ctx>: read the record in NAMESPACE once into _OWN_REC (entries),
+# _OWN_UIDS ("<entry> <uid>" lines) and _OWN_OWNERS ("<entry> <owner>" lines).
 _own_load() {
   local json
   json="$(_own_read_cm "$1" "$NAMESPACE")" || exit 1
-  _OWN_REC=""; _OWN_UIDS=""
+  _OWN_REC=""; _OWN_UIDS=""; _OWN_OWNERS=""
   [ -n "$json" ] || return 0
   _OWN_REC="$(jq -r '.data.entries' <<<"$json" | grep -v '^$' || true)"
   _OWN_UIDS="$(jq -r '.data.uids // ""' <<<"$json" | grep -v '^$' || true)"
+  _OWN_OWNERS="$(jq -r '.data.owners // ""' <<<"$json" | grep -v '^$' || true)"
 }
 
-# _own_write <ctx> <entries> <uids>: write the record ConfigMap in NAMESPACE
-# (data.uids only when there are uids).
+# _own_write <ctx> <entries> <uids> <owners>: write the record ConfigMap in
+# NAMESPACE (data.uids and data.owners only when there are some).
 _own_write() {
   local manifest
   manifest="$(jq -n --arg n "$OWN_RECORD_NAME" --arg ns "$NAMESPACE" --arg m "$OWN_MANAGED_BY" \
-    --arg e "$2"$'\n' --arg u "$3" '{apiVersion: "v1", kind: "ConfigMap",
+    --arg e "$2"$'\n' --arg u "$3" --arg o "${4:-}" '{apiVersion: "v1", kind: "ConfigMap",
       metadata: {name: $n, namespace: $ns, labels: {"app.kubernetes.io/managed-by": $m}},
-      data: ({entries: $e} + (if $u == "" then {} else {uids: ($u + "\n")} end))}')" ||
+      data: ({entries: $e} + (if $u == "" then {} else {uids: ($u + "\n")} end)
+        + (if $o == "" then {} else {owners: ($o + "\n")} end))}')" ||
     die "own_record: cannot build the ConfigMap $OWN_RECORD_NAME"
   kubectl --context "$1" apply -f - >/dev/null <<<"$manifest" ||
     die "cannot write ConfigMap $OWN_RECORD_NAME in namespace $NAMESPACE (context $1); does the namespace exist?"
 }
 
+# shellcheck source=lib/ownership_owners.sh
+source "$_OWN_LIB/ownership_owners.sh"
 # shellcheck source=lib/ownership_cleanup.sh
 source "$_OWN_LIB/ownership_cleanup.sh"

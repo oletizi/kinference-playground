@@ -15,7 +15,11 @@
 #      (values/kinference.yaml), each named after its chart, in NAMESPACE;
 #   5. the gateway's ClusterIP Service, the Gateway and the HTTPRoute;
 #   6. the simulator copies copy-a and copy-b, the provider stand-in, the
-#      worker sets and the pool;
+#      worker sets and the pool. The pool's destinations are the three base
+#      ones (base/manifests/pool.yaml.tmpl) plus every destination a demo's
+#      additions recorded (lib/additions.sh), so rerunning install never
+#      drops a demo's destinations; before anything changes, a live pool
+#      destination that is neither is a conflict that stops the install;
 #   7. bounded waits (INSTALL_WAIT_SECONDS, default 300, each) for the
 #      simulators, the gateway, the worker sets, the provider and the pool;
 #      a wait that runs out dies naming the resource.
@@ -36,6 +40,8 @@ source "$_INSTALL_LIB/prereqs.sh"
 source "$_INSTALL_LIB/ownership.sh"
 # shellcheck source=lib/install_steps.sh
 source "$_INSTALL_LIB/install_steps.sh"
+# shellcheck source=lib/additions.sh
+source "$_INSTALL_LIB/additions.sh"
 
 INSTALL_PINS=(KINFERENCE_VERSION KINFERENCE_CHART_REPO GATEWAY_CHART_VERSION GATEWAY_CHART_REPO
   GWAPI_VERSION GWAPI_STANDARD_INSTALL_SHA256 SIM_IMAGE MODEL_NAME)
@@ -67,7 +73,7 @@ _install_pins() {
 }
 
 install_all() {
-  local ctx="${1:-}" dir state PROVIDER_NAMESPACE COPY
+  local ctx="${1:-}" dir state pool PROVIDER_NAMESPACE COPY
   [ -n "$ctx" ] || die "usage: install_all <kube-context>"
   [ -n "${NAMESPACE:-}" ] || die "install_all: NAMESPACE is not set; call config_load first"
   need kubectl helm jq curl
@@ -78,6 +84,7 @@ install_all() {
   PROVIDER_NAMESPACE="$NAMESPACE$OWN_PROVIDER_NS_SUFFIX"
 
   own_preflight "$ctx" "$NAMESPACE"
+  _add_base_pool_check "$ctx"
 
   _inst_namespace "$ctx" "$NAMESPACE"
   _inst_namespace "$ctx" "$PROVIDER_NAMESPACE"
@@ -96,8 +103,9 @@ install_all() {
   done
   _inst_render "$dir/manifests/provider-standin.yaml.tmpl" PROVIDER_NAMESPACE NAMESPACE SIM_IMAGE MODEL_NAME |
     _inst_apply "$ctx" "$PROVIDER_NAMESPACE" "the provider stand-in" || exit 1
-  _inst_render "$dir/manifests/pool.yaml.tmpl" NAMESPACE PROVIDER_NAMESPACE MODEL_NAME |
-    _inst_apply "$ctx" "$NAMESPACE" "the worker sets and pool" || exit 1
+  pool="$(_inst_render "$dir/manifests/pool.yaml.tmpl" NAMESPACE PROVIDER_NAMESPACE MODEL_NAME)" || exit 1
+  pool="$(_add_pool_manifest "$pool" "$ctx")" || exit 1
+  printf '%s\n' "$pool" | _inst_apply "$ctx" "$NAMESPACE" "the worker sets and pool" || exit 1
 
   _inst_rollout "$ctx" "$NAMESPACE" copy-a
   _inst_rollout "$ctx" "$NAMESPACE" copy-b

@@ -8,10 +8,11 @@
 # check in lib/scenario_checks.sh, both sourced from here.
 #
 #   gw_open <ctx>      port-forwards, from 127.0.0.1: the gateway on
-#                      GATEWAY_LOCAL_PORT, and each copy's Service, the
-#                      provider stand-in's Service and Kinference's admin port
-#                      on ports kubectl picks. Dies naming GATEWAY_LOCAL_PORT
-#                      and the port if it is taken.
+#                      GATEWAY_LOCAL_PORT, and each playground simulator's
+#                      Service (SCN_SIMULATORS), the provider stand-in's
+#                      Service and Kinference's admin port on ports kubectl
+#                      picks. Dies naming GATEWAY_LOCAL_PORT and the port if
+#                      it is taken.
 #   gw_close           stop every forward and held request (scn_cleanup)
 #   send <id> <tenant> <prompt-file>
 #                      one request through the gateway; prints one JSON line
@@ -99,7 +100,12 @@ source "$_SCN_LIB/ownership.sh"
 # Names and ports from base/manifests and base/values.
 SCN_GATEWAY_SERVICE=kinference-gw-gatewayd
 SCN_GATEWAY_PORT=8080
+# routing-policy's two copies (the base install's simulators).
+# shellcheck disable=SC2034 # used by the scenario scripts and tests
 SCN_COPIES=(copy-a copy-b)
+# Every playground simulator, the base's and every demo's additions', is a
+# Deployment in NAMESPACE with this label (base/manifests/copy.yaml.tmpl).
+SCN_SIM_SELECTOR=app.kubernetes.io/component=model-server-copy
 SCN_COPY_PORT=8000
 SCN_ADMIN_SERVICE=kinference
 SCN_ADMIN_PORT=9001
@@ -116,6 +122,8 @@ _SCN_FWD_PORTS=()
 _SCN_LOAD_COPIES=()
 _SCN_LOAD_PIDS=()
 _SCN_FWD_ERR=""
+# SCN_SIMULATORS: the simulator Deployments in NAMESPACE, read live by gw_open.
+SCN_SIMULATORS=()
 
 # _scn_require_owner <what>: die unless this is the runner's shell and its
 # EXIT trap calls scn_cleanup.
@@ -140,12 +148,26 @@ scn_cleanup() {
   done
   _SCN_LOAD_COPIES=(); _SCN_LOAD_PIDS=()
   _SCN_FWD_KEYS=(); _SCN_FWD_PIDS=(); _SCN_FWD_PORTS=()
+  SCN_SIMULATORS=()
   if [ -n "$_SCN_TMP" ]; then rm -rf "$_SCN_TMP"; fi
   _SCN_TMP=""
   _SCN_CTX=""
 }
 
 gw_close() { scn_cleanup; }
+
+# _scn_simulators: the names of every playground simulator in NAMESPACE (the
+# Deployments labelled SCN_SIM_SELECTOR), read live, one per line, sorted.
+# Dies if there are none.
+_scn_simulators() {
+  local json names
+  json="$(kubectl --context "$_SCN_CTX" get deployments -n "$NAMESPACE" -l "$SCN_SIM_SELECTOR" -o json)" ||
+    die "cannot list the playground simulators (deployments -l $SCN_SIM_SELECTOR) in namespace $NAMESPACE (context $_SCN_CTX)"
+  names="$(jq -r '.items[]?.metadata.name' <<<"$json" | sort)" ||
+    die "cannot read the playground simulators in namespace $NAMESPACE"
+  [ -n "$names" ] || die "no playground simulators (deployments -l $SCN_SIM_SELECTOR) in namespace $NAMESPACE (context $_SCN_CTX); run: just demo routing-policy install"
+  printf '%s\n' "$names"
+}
 
 # _scn_forward <key> <namespace> <service> <remote-port> [local-port]: start a
 # port-forward from 127.0.0.1 and record it under <key>; no local port means
@@ -187,7 +209,7 @@ _scn_port() {
 }
 
 gw_open() {
-  local ctx="${1:-}" p c
+  local ctx="${1:-}" p c sims
   [ -n "$ctx" ] || die "usage: gw_open <kube-context>"
   [ -n "${NAMESPACE:-}" ] || die "gw_open: NAMESPACE is not set; call config_load first"
   [ -n "${GATEWAY_LOCAL_PORT:-}" ] || die "gw_open: GATEWAY_LOCAL_PORT is not set; call config_load first"
@@ -202,7 +224,9 @@ gw_open() {
   _SCN_CTX="$ctx"
   _scn_forward gateway "$NAMESPACE" "$SCN_GATEWAY_SERVICE" "$SCN_GATEWAY_PORT" "$p" ||
     die "GATEWAY_LOCAL_PORT=$p: kubectl could not forward port $p to svc/$SCN_GATEWAY_SERVICE in namespace $NAMESPACE (context $ctx): $_SCN_FWD_ERR; if port $p is in use, set GATEWAY_LOCAL_PORT in config.local.env to a free port"
-  for c in "${SCN_COPIES[@]}"; do
+  sims="$(_scn_simulators)" || exit 1
+  while read -r c; do SCN_SIMULATORS+=("$c"); done <<<"$sims"
+  for c in "${SCN_SIMULATORS[@]}"; do
     _scn_forward "$c" "$NAMESPACE" "$c" "$SCN_COPY_PORT" ||
       die "gw_open: kubectl could not forward to svc/$c in namespace $NAMESPACE (context $ctx): $_SCN_FWD_ERR"
   done
@@ -210,7 +234,7 @@ gw_open() {
     die "gw_open: kubectl could not forward to svc/$SCN_PROVIDER_SERVICE in namespace $NAMESPACE$OWN_PROVIDER_NS_SUFFIX (context $ctx): $_SCN_FWD_ERR"
   _scn_forward admin "$NAMESPACE" "$SCN_ADMIN_SERVICE" "$SCN_ADMIN_PORT" ||
     die "gw_open: kubectl could not forward to Kinference's admin port (svc/$SCN_ADMIN_SERVICE:$SCN_ADMIN_PORT in namespace $NAMESPACE, context $ctx): $_SCN_FWD_ERR"
-  log "gateway on 127.0.0.1:$p (GATEWAY_LOCAL_PORT); copy-a, copy-b, the provider stand-in and Kinference's admin port forwarded (context $ctx)"
+  log "gateway on 127.0.0.1:$p (GATEWAY_LOCAL_PORT); simulators ${SCN_SIMULATORS[*]}, the provider stand-in and Kinference's admin port forwarded (context $ctx)"
 }
 
 # _scn_model: MODEL_NAME, or die.

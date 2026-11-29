@@ -391,16 +391,29 @@ kinference_worker_queued_prompts_mean30s{model=\"sim-model\",worker=\"$IP_B:8000
 }
 
 @test "an unknown scenario name lists the three scenarios" {
-  lib "scn_check_name no-such"
+  local rp="$REPO_ROOT/demos/routing-policy"
+  lib "scn_check_name '$rp' no-such"
   assert_status 1
-  assert_output_has "unknown scenario 'no-such'; the scenarios are: busy-copies cache-vs-load broken-policy"
-  lib "scn_check_name busy-copies && scn_check_name cache-vs-load && scn_check_name broken-policy && echo ok"
+  assert_output_has "unknown scenario 'no-such'; the scenarios are: broken-policy busy-copies cache-vs-load"
+  assert_output_lacks "prelude"
+  lib "scn_check_name '$rp' busy-copies && scn_check_name '$rp' cache-vs-load && scn_check_name '$rp' broken-policy && echo ok"
   assert_eq ok "$output"
+}
+
+@test "scn_check_name reads the demo's own scenario list" {
+  mkdir -p "$WORK/other-demo/scenarios"
+  : > "$WORK/other-demo/scenarios/prelude.sh"
+  : > "$WORK/other-demo/scenarios/size.sh"
+  lib "scn_check_name '$WORK/other-demo' size && echo ok"
+  assert_eq ok "$output"
+  lib "scn_check_name '$WORK/other-demo' busy-copies"
+  assert_status 1
+  assert_output_has "the scenarios are: size"
 }
 
 @test "just run with an unknown scenario lists the three before reading any config" {
   command -v just > /dev/null || skip "just is not installed"
   run just --justfile "$REPO_ROOT/demos/routing-policy/Justfile" --working-directory "$REPO_ROOT/demos/routing-policy" run no-such
   assert_status 1
-  assert_output_has "unknown scenario 'no-such'; the scenarios are: busy-copies cache-vs-load broken-policy"
+  assert_output_has "unknown scenario 'no-such'; the scenarios are: broken-policy busy-copies cache-vs-load"
 }

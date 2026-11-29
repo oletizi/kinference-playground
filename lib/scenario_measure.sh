@@ -13,8 +13,10 @@
 #   queue_still <copy> <above|below> <threshold>
 #                             settled | changed: one more read pair, right
 #                             after a probe
-#   warm <copy> <prompt-file> verified | unverified
-#   reset_caches              verified | unverified
+#   warm <simulator> <prompt-file>
+#                             verified | unverified
+#   reset_caches              verified | unverified; dies, changing nothing,
+#                             while any simulator has requests
 #   copies_membership         one JSON line: each copy's pods (name, uid,
 #                             restarts, ip), to compare before and after
 #
@@ -35,20 +37,43 @@
 # for both makes the step inconclusive (check_result in lib/findings.sh).
 #
 # Warm: one direct, non-streamed request with the prompt to the
-# copy's Service, max_tokens SCN_WARM_MAX_TOKENS. Verified when, after the
-# index refresh, Kinference's kinference_index_blocks is at least
-# floor(prompt_tokens / SCN_BLOCK_SIZE) with kinference_index_workers 1, and
-# the copy's vllm:prefix_cache_queries_total rose by prompt_tokens. Run
-# reset_caches first: the check expects only this copy in the index.
+# simulator's Service (any of SCN_SIMULATORS), max_tokens SCN_WARM_MAX_TOKENS.
+# Verified when, after the index refresh, Kinference's kinference_index_blocks
+# is at least floor(prompt_tokens / SCN_BLOCK_SIZE), kinference_index_workers
+# is the number of simulators warmed since the last reset_caches (this one
+# included; since gw_open if no reset ran), and the simulator's
+# vllm:prefix_cache_queries_total rose by prompt_tokens. Run reset_caches
+# first: the check expects only the simulators warmed since in the index.
 #
-# Reset: POST /sleep then POST /wake_up on each copy (no
-# restart, so pool membership is unchanged). Verified when each copy's
-# GET /is_sleeping reads {"is_sleeping":false} and, after the index refresh,
-# kinference_index_blocks is 0.
+# Reset: every playground simulator in NAMESPACE (SCN_SIMULATORS, checked
+# live against the Deployments), not only routing-policy's copies, since a
+# demo's simulator left warm would hold blocks in Kinference's one index. It
+# is global, so first it reads each simulator's vllm:num_requests_waiting
+# and vllm:num_requests_running, and if any is above 0 it dies naming the
+# busy simulators: it never resets, or stops, another scenario's load. Then
+# POST /sleep and POST /wake_up on each (no restart, so pool membership is
+# unchanged). Verified when each simulator's GET /is_sleeping reads
+# {"is_sleeping":false} and, after the index refresh, kinference_index_blocks
+# is 0.
 
-# _scn_copy <copy>: die unless <copy> is one of the simulator copies.
+# _scn_copy <copy>: die unless <copy> is one of routing-policy's copies (SCN_COPIES).
 _scn_copy() {
-  case "$1" in copy-a|copy-b) ;; *) die "'$1' is not a simulator copy; use copy-a or copy-b" ;; esac
+  case "$1" in copy-a|copy-b) ;; *) die "'$1' is not a simulator copy; use ${SCN_COPIES[*]}" ;; esac
+}
+
+# _scn_sim <name>: die unless <name> is one of the simulators gw_open forwarded.
+_scn_sim() {
+  local s
+  [ "${#SCN_SIMULATORS[@]}" -gt 0 ] || die "no simulators are forwarded: call gw_open <kube-context> first"
+  for s in "${SCN_SIMULATORS[@]}"; do [ "$s" = "$1" ] && return 0; done
+  die "'$1' is not a playground simulator in namespace $NAMESPACE; they are: ${SCN_SIMULATORS[*]}"
+}
+
+# _scn_warmed_file: the file listing the simulators warmed since the last
+# reset (in gw_open's directory, so warm and reset_caches can run in $(...)).
+_scn_warmed_file() {
+  [ -n "$_SCN_TMP" ] || die "call gw_open <kube-context> first"
+  printf '%s/warmed\n' "$_SCN_TMP"
 }
 
 hold_busy() {
@@ -216,9 +241,10 @@ _scn_sim_counter() {
 }
 
 warm() {
-  local copy="${1:-}" file="${2:-}" port prompt body rid resp pt page before after q0 q1 blocks workers want ok
-  [ "$#" -eq 2 ] || die "usage: warm <copy> <prompt-file>"
-  _scn_copy "$copy"
+  local copy="${1:-}" file="${2:-}" port prompt body rid resp pt page before after q0 q1 blocks workers want ok wf nwarm
+  [ "$#" -eq 2 ] || die "usage: warm <simulator> <prompt-file>"
+  _scn_sim "$copy"
+  wf="$(_scn_warmed_file)" || exit 1
   port="$(_scn_port "$copy")" || exit 1
   prompt="$(_scn_prompt "$file")" || exit 1
   body="$(_scn_chat_json "$prompt" "$SCN_WARM_MAX_TOKENS" false)" || exit 1
@@ -228,6 +254,10 @@ warm() {
   resp="$(curl -sf --max-time "$SCN_REQUEST_MAX_SECONDS" -H 'content-type: application/json' -H "x-request-id: $rid" \
     "http://127.0.0.1:$port/v1/chat/completions" -d "$body")" || die "warm: request $rid to $copy's Service failed"
   pt="$(jq -er '.usage.prompt_tokens | numbers' <<<"$resp")" || die "warm: $copy's answer to $rid has no usage.prompt_tokens"
+  if ! grep -Fxq -- "$copy" "$wf" 2>/dev/null; then
+    printf '%s\n' "$copy" >> "$wf" || die "warm: cannot write $wf"
+  fi
+  nwarm="$(grep -c . "$wf")" || die "warm: cannot read $wf"
   sleep "$SCN_INDEX_REFRESH_SECONDS"
   page="$(_scn_kinference_metrics)" || exit 1
   blocks="$(_scn_metric kinference_index_blocks <<<"$page")" || die "Kinference reports no kinference_index_blocks"
@@ -235,20 +265,46 @@ warm() {
   after="$(_scn_get "$port" /metrics "$copy's metrics")" || exit 1
   q1="$(_scn_sim_counter "$after" "$copy")" || exit 1
   want=$(( pt / SCN_BLOCK_SIZE ))
-  ok="$(awk -v b="$blocks" -v w="$workers" -v want="$want" -v q0="$q0" -v q1="$q1" -v pt="$pt" \
-    'BEGIN { print ((w + 0 == 1 && b + 0 >= want && q1 - q0 == pt) ? "verified" : "unverified") }')" ||
+  ok="$(awk -v b="$blocks" -v w="$workers" -v nw="$nwarm" -v want="$want" -v q0="$q0" -v q1="$q1" -v pt="$pt" \
+    'BEGIN { print ((w + 0 == nw + 0 && b + 0 >= want && q1 - q0 == pt) ? "verified" : "unverified") }')" ||
     die "warm: cannot compare the readings"
-  log "warm $copy: request $rid, prompt_tokens $pt; Kinference index $blocks block(s) (need at least $want) for $workers worker(s) (need 1); $copy prefix_cache_queries_total $q0 -> $q1 (need +$pt): $ok"
+  log "warm $copy: request $rid, prompt_tokens $pt; Kinference index $blocks block(s) (need at least $want) for $workers worker(s) (need $nwarm: the simulators warmed since the last reset); $copy prefix_cache_queries_total $q0 -> $q1 (need +$pt): $ok"
   echo "$ok"
 }
 
+# _scn_sims_unchanged: die unless the simulators in NAMESPACE now are the
+# ones gw_open forwarded.
+_scn_sims_unchanged() {
+  local now
+  now="$(_scn_simulators)" || exit 1
+  [ "$now" = "$(printf '%s\n' "${SCN_SIMULATORS[@]}")" ] ||
+    die "the playground simulators changed since gw_open (forwarded: ${SCN_SIMULATORS[*]}; now: $(tr '\n' ' ' <<<"$now")); a demo's additions were installed or removed meanwhile: run the scenario again"
+}
+
 reset_caches() {
-  local c port s awake=0 page blocks ok=unverified
+  local c port s page w r awake=0 blocks ok=unverified wf busy=() n
   [ "$#" -eq 0 ] || die "usage: reset_caches"
-  for c in "${SCN_COPIES[@]}"; do
+  [ "${#SCN_SIMULATORS[@]}" -gt 0 ] || die "reset_caches: no simulators are forwarded: call gw_open <kube-context> first"
+  wf="$(_scn_warmed_file)" || exit 1
+  _scn_sims_unchanged
+  n="${#SCN_SIMULATORS[@]}"
+  for c in "${SCN_SIMULATORS[@]}"; do
+    port="$(_scn_port "$c")" || exit 1
+    page="$(_scn_get "$port" /metrics "$c's metrics")" || exit 1
+    w="$(_scn_metric 'vllm:num_requests_waiting' <<<"$page")" || die "$c's metrics have no vllm:num_requests_waiting"
+    r="$(_scn_metric 'vllm:num_requests_running' <<<"$page")" || die "$c's metrics have no vllm:num_requests_running"
+    if ! awk -v w="$w" -v r="$r" 'BEGIN { exit !(w + 0 == 0 && r + 0 == 0) }'; then
+      busy+=("$c (waiting $w, running $r)")
+    fi
+  done
+  if [ "${#busy[@]}" -gt 0 ]; then
+    die "reset_caches: not resetting every simulator's cache while some have requests: ${busy[*]}. Another scenario may be using the cluster; reset_caches never stops its load. Wait until it finishes, then run this again"
+  fi
+  : > "$wf" || die "reset_caches: cannot write $wf"
+  for c in "${SCN_SIMULATORS[@]}"; do
     port="$(_scn_port "$c")" || exit 1
     curl -sf -X POST --max-time "$SCN_HTTP_MAX_SECONDS" "http://127.0.0.1:$port/sleep" > /dev/null ||
-      die "reset_caches: POST /sleep on $c failed (the copy needs --enable-sleep-mode and VLLM_SERVER_DEV_MODE=1)"
+      die "reset_caches: POST /sleep on $c failed (the simulator needs --enable-sleep-mode and VLLM_SERVER_DEV_MODE=1)"
     curl -sf -X POST --max-time "$SCN_HTTP_MAX_SECONDS" "http://127.0.0.1:$port/wake_up" > /dev/null ||
       die "reset_caches: POST /wake_up on $c failed"
     s="$(_scn_get "$port" /is_sleeping "whether $c is asleep")" || exit 1
@@ -257,8 +313,8 @@ reset_caches() {
   sleep "$SCN_INDEX_REFRESH_SECONDS"
   page="$(_scn_kinference_metrics)" || exit 1
   blocks="$(_scn_metric kinference_index_blocks <<<"$page")" || die "Kinference reports no kinference_index_blocks"
-  if [ "$awake" = "${#SCN_COPIES[@]}" ] && awk -v b="$blocks" 'BEGIN { exit !(b + 0 == 0) }'; then ok=verified; fi
-  log "reset_caches: $awake of ${#SCN_COPIES[@]} copies awake after sleep and wake_up; Kinference index $blocks block(s) (need 0): $ok"
+  if [ "$awake" = "$n" ] && awk -v b="$blocks" 'BEGIN { exit !(b + 0 == 0) }'; then ok=verified; fi
+  log "reset_caches: $awake of $n simulators awake after sleep and wake_up (${SCN_SIMULATORS[*]}); Kinference index $blocks block(s) (need 0): $ok"
   echo "$ok"
 }
 

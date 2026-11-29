@@ -5,7 +5,17 @@
 # lib/policy.sh, lib/scenario.sh and lib/findings.sh, with config_load done
 # and the demo's pins.env sourced); do not execute.
 #
-#   scn_check_name <name>        die unless <name> is a scenario, listing them
+#   scn_check_name <demo-dir> <name>
+#                                die unless <name> is one of the demo's
+#                                scenarios (its scenarios/*.sh but prelude.sh),
+#                                listing them
+#   scn_require_additions <demo-dir>
+#                                die, naming what is missing and
+#                                "just demo <name> additions-install", unless
+#                                the demo's additions are installed
+#                                (additions_present, lib/additions.sh; needs
+#                                SCN_CTX from the demo's prelude). Every
+#                                scenario that needs additions starts with it
 #   scn_header <scenario> <ctx>  print the report header and stop unless
 #                                the example policy is in effect
 #                                (scn_require_example_policy)
@@ -71,7 +81,10 @@
 #                                return 0 only when every required check
 #                                passed. Findings never change the result.
 
-SCN_NAMES=(busy-copies cache-vs-load broken-policy)
+_SCN_RUN_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/additions.sh
+source "$_SCN_RUN_LIB/additions.sh"
+
 # The example policy as shipped: its name and the sha256 of its spec, hashed as
 # policy_in_effect hashes the live object (the spec as sorted compact JSON).
 # The scenarios' explanations describe this policy's rules (the queue limit
@@ -93,11 +106,27 @@ _SCN_OBS_NAMES=()
 _SCN_OBS_DISPS=()
 
 scn_check_name() {
-  local n
-  for n in "${SCN_NAMES[@]}"; do
-    if [ "${1:-}" = "$n" ]; then return 0; fi
+  local dir="${1:-}" want="${2:-}" f n names=""
+  [ "$#" -eq 2 ] && [ -n "$dir" ] || die "usage: scn_check_name <demo-dir> <name>"
+  [ -d "$dir/scenarios" ] || die "no scenarios directory in $dir"
+  for f in "$dir"/scenarios/*.sh; do
+    [ -f "$f" ] || continue
+    n="$(basename "$f" .sh)"
+    [ "$n" != prelude ] || continue
+    if [ -n "$want" ] && [ "$want" = "$n" ]; then return 0; fi
+    names+="${names:+ }$n"
   done
-  die "unknown scenario '${1:-}'; the scenarios are: ${SCN_NAMES[*]} (just run <scenario>)"
+  [ -n "$names" ] || die "$dir/scenarios holds no scenario scripts"
+  die "unknown scenario '$want'; the scenarios are: $names (just run <scenario>)"
+}
+
+scn_require_additions() {
+  local dir="${1:-}" demo out
+  [ "$#" -eq 1 ] && [ -n "$dir" ] || die "usage: scn_require_additions <demo-dir>"
+  [ -n "${SCN_CTX:-}" ] || die "scn_require_additions: SCN_CTX is not set; source the demo's scenarios/prelude.sh first"
+  demo="$(_add_demo "$dir")" || exit 1
+  if out="$(additions_present "$SCN_CTX" "$dir" 2>&1)"; then return 0; fi
+  die "this scenario needs $demo's additions, which are not all installed: $(printf '%s' "$out" | tr '\n' ';' | sed 's/;/; /g'). Install them with: just demo $demo additions-install"
 }
 
 # _scn_field <key> <key=value lines>: the value of <key>, or "unknown".

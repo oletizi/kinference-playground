@@ -78,11 +78,13 @@ _inst_entry() {
   fi
 }
 
-# _inst_apply <ctx> <ns> <what> [server-side]: apply the manifest on stdin and
-# record every object kubectl reports, also when the apply fails part way.
-# <ns> is the namespace of every namespaced object in it (empty if none).
+# _inst_apply <ctx> <ns> <what> [<mode>] [<owner>]: apply the manifest on
+# stdin and record every object kubectl reports, also when the apply fails
+# part way. <ns> is the namespace of every namespaced object in it (empty if
+# none). <mode>: empty (client-side), server-side or server-dry-run. With
+# <owner>, the entries are recorded tagged with that demo (own_record_owned).
 _inst_apply() {
-  local ctx="$1" ns="$2" what="$3" mode="${4:-}" out rc=0 crds line e entries=()
+  local ctx="$1" ns="$2" what="$3" mode="${4:-}" owner="${5:-}" out rc=0 crds line e entries=()
   local args=(apply -f - -o name)
   case "$mode" in
     server-side) args=(apply --server-side "--field-manager=$INSTALL_FIELD_MANAGER" -f - -o name) ;;
@@ -97,7 +99,7 @@ _inst_apply() {
       e="$(_inst_entry "$ns" "$line" "$crds")" || exit 1
       entries+=("$e")
     done <<<"$out"
-    own_record "$ctx" "${entries[@]}"
+    if [ -n "$owner" ]; then own_record_owned "$ctx" "$owner" "${entries[@]}"; else own_record "$ctx" "${entries[@]}"; fi
   fi
   [ "$rc" -eq 0 ] || die "kubectl apply of $what failed (context $ctx)"
   [ -n "$out" ] || die "kubectl apply of $what reported no objects (context $ctx)"
