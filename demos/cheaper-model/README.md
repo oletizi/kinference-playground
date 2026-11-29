@@ -295,72 +295,76 @@ Each step prints a line such as `[pass] step 1: expected ...; got ...`.
 
 ## Sample report
 
-This sample shows the shape of a passing budget report. It was produced by the
-playground's test suite against stubbed responses, not by a cluster run, so the context
-is the test suite's `ctx-a` and the pod names, IPs, request IDs, queue readings and
-predictions are the stubs' (the predictions copy the recorded run's). On a cluster they
-differ from run to run. Progress lines (starting with `[budget.sh]`) are trimmed where
-marked with `…`.
+This sample is a recorded run on these pins: an acceptance run of the size scenario,
+with `PROVIDER=existing` on a kind cluster made for it, which is why the context in its
+header is `kind-pg-accept`; with `lima` or `libvirt` the context is
+`kinference-playground`. It is one run; pod names and request IDs differ from run to
+run. Progress lines (starting with `[size.sh]`) are trimmed where marked with `…`,
+except the lines that send a step's request; every other line is as the scenario printed
+it. The budget scenario is held back (section 6), so no budget report is shown.
 
 ```text
-== scenario budget (context ctx-a, namespace kpg)
+== scenario size (context kind-pg-accept, namespace kinference-playground)
 Kinference 0.1.0-alpha.8. The model servers are simulators: every timing here is simulated, not a measurement of real inference.
-policy in effect: cheaper-model-budget (spec sha256 b9aad2a5dcf7e933bfda455e813b99201021feccac1e846340e0a9d3fe29dcf3), attached=yes adopted=yes
-The cheaper-model budget policy (cheaper-model-budget, spec sha256 b9aad2a5dcf7e933bfda455e813b99201021feccac1e846340e0a9d3fe29dcf3) is in effect: attached to pool inference-pool and adopted by Kinference
+policy in effect: cheaper-model-size (spec sha256 b0a2fa60ce1517d0c62f4a3409253bf3a196f6f69674e25b0c93d4932aab0e92), attached=yes adopted=yes
+The cheaper-model size policy (cheaper-model-size, spec sha256 b0a2fa60ce1517d0c62f4a3409253bf3a196f6f69674e25b0c93d4932aab0e92) is in effect: attached to pool inference-pool and adopted by Kinference
 …
--- start: every worker idle (copy-a idle=settled, copy-b idle=settled, small-a idle=settled)
--- step 1: copy-a and copy-b busy, small-a idle
-[budget.sh] holding 6 replenishing request loops on copy-a (30-word requests, max_tokens 30, each re-sent as it completes; sent to its Service, not through the gateway)
-[budget.sh] holding 6 replenishing request loops on copy-b (30-word requests, max_tokens 30, each re-sent as it completes; sent to its Service, not through the gateway)
+-- step 1: a short prompt, max_tokens 3
 …
-[budget.sh] send budget-1: request kpg-1795576128-ab12cd34-budget-1, HTTP 200, x-inference-pod 'small-a-5ccd495b79-bt7ft', destination small-a
+[size.sh] send size-1: request kpg-1795961087-96be6e09-size-1, HTTP 200, x-inference-pod 'small-a-5cbcf79f8-6f8vj', destination small-a
 …
-  preconditions: copy-a above 2 before=settled, copy-b above 2 before=settled, small-a idle before=settled, copy-a above 2 after=settled, copy-b above 2 after=settled, small-a idle after=settled, pods unchanged=settled
-  predicted time to first token per candidate (kinference_predicted_ttft_ms, its _sum change over a window holding only this decision; simulated): copy-a 407.742 ms, copy-b 407.742 ms, small-a 400 ms (budget 404 ms)
-  invariant (budget 404 ms, tie tolerance 0 ms): pass: small-a is the only candidate within budget
-  setup: met: small-a alone within the 404 ms budget
-  Kinference's observation event for kpg-1795576128-ab12cd34-budget-1: predicted_ms 400, workerset kpg/small-a (shown, not scored)
-[pass] step 1: expected small-a, the only candidate within the 404 ms budget; got small-a (HTTP 200); per the policy: copy-a and copy-b were predicted over the 404 ms budget, so over-budget dropped them, and small-a was the only candidate left
-  decision outcome (kinference_policy_decisions_total): {outcome="chosen"} +1 (a counter over all of Kinference's traffic, not a receipt for this request; shown, not scored)
--- step 2: every worker busy
-[budget.sh] holding 6 replenishing request loops on small-a (30-word requests, max_tokens 30, each re-sent as it completes; sent to its Service, not through the gateway)
+  preconditions: copy-a idle before=settled, copy-b idle before=settled, small-a idle before=settled, copy-a idle after=settled, copy-b idle after=settled, small-a idle after=settled, pods unchanged=settled
+[pass] step 1: expected small-a (sim-model-small); got small-a (HTTP 200); per the policy: the prompt is under 100 input tokens and max_tokens 3 is under 50, so small-requests matched and considers only sim-model-small
+  rule matches (kinference_policy_rule_matches_total): {rule="small-requests"} +1 (a counter over all of Kinference's traffic; shown, not scored)
+  response model field: names sim-model-small, the model small-a serves, not sim-model (a capability finding: reported, never scored)
+-- step 2: a 110-word prompt, max_tokens 3
 …
-[budget.sh] send budget-2: request kpg-1795576128-ab12cd34-budget-2, HTTP 403, x-inference-pod '', destination none, rule within-budget
+[size.sh] send size-2: request kpg-1795961113-722abf02-size-2, HTTP 200, x-inference-pod 'copy-a-8566b7d85d-ggdkm', destination copy-a
 …
-  preconditions: copy-a above 2 before=settled, copy-b above 2 before=settled, small-a above 2 before=settled, copy-a above 2 after=settled, copy-b above 2 after=settled, small-a above 2 after=settled, pods unchanged=settled
+  preconditions: copy-a idle before=settled, copy-b idle before=settled, small-a idle before=settled, copy-a idle after=settled, copy-b idle after=settled, small-a idle after=settled, pods unchanged=settled
+[pass] step 2: expected a standard copy (copy-a or copy-b, sim-model); got copy-a (HTTP 200); per the policy: the prompt is well over 100 input tokens, so small-requests did not match and standard keeps the model the request asked for
+  rule matches (kinference_policy_rule_matches_total): {rule="standard"} +1 (a counter over all of Kinference's traffic; shown, not scored)
+-- step 3: a short prompt, max_tokens 200
 …
-  copy-a log for kpg-1795576128-ab12cd34-budget-2, between markers kpg-mark-0123456789abcdef0123456789abcdef-before-budget-2-copy-a and kpg-mark-0123456789abcdef0123456789abcdef-after-budget-2-copy-a: absent
+[size.sh] send size-3: request kpg-1795961140-16fc3be5-size-3, HTTP 200, x-inference-pod 'copy-a-8566b7d85d-ggdkm', destination copy-a
 …
-  copy-b log for kpg-1795576128-ab12cd34-budget-2, between markers kpg-mark-0123456789abcdef0123456789abcdef-before-budget-2-copy-b and kpg-mark-0123456789abcdef0123456789abcdef-after-budget-2-copy-b: absent
+  preconditions: copy-a idle before=settled, copy-b idle before=settled, small-a idle before=settled, copy-a idle after=settled, copy-b idle after=settled, small-a idle after=settled, pods unchanged=settled
+[pass] step 3: expected a standard copy (copy-a or copy-b, sim-model); got copy-a (HTTP 200); per the policy: max_tokens 200 is not under 50, so small-requests did not match and standard keeps the model the request asked for
+  rule matches (kinference_policy_rule_matches_total): {rule="standard"} +1 (a counter over all of Kinference's traffic; shown, not scored)
+-- step 4: a short prompt, max_tokens 49
 …
-  small-a log for kpg-1795576128-ab12cd34-budget-2, between markers kpg-mark-0123456789abcdef0123456789abcdef-before-budget-2-small-a and kpg-mark-0123456789abcdef0123456789abcdef-after-budget-2-small-a: absent
-  (absent: the worker received nothing; uncovered: its log does not hold both markers in order, so it cannot show that)
-  predicted time to first token per candidate (kinference_predicted_ttft_ms, its _sum change over a window holding only this decision; simulated): copy-a 407.742 ms, copy-b 407.742 ms, small-a 406 ms (budget 404 ms)
-  invariant (budget 404 ms, tie tolerance 0 ms): pass: every candidate was over the 404 ms budget
-  setup: met: every candidate over the 404 ms budget
-  Kinference's observation event for kpg-1795576128-ab12cd34-budget-2: none found (shown, not scored)
-[pass] step 2: expected refused (HTTP 403) by rule within-budget, sent to no worker; got none (HTTP 403, rule within-budget); Kinference reported: every candidate was excluded by rule `within-budget` (per the policy: every candidate was predicted over the 404 ms budget, so over-budget dropped them all, and onEmpty is Reject)
-  decision outcome (kinference_policy_decisions_total): {outcome="rejected_on_empty"} +1 (a counter over all of Kinference's traffic, not a receipt for this request; shown, not scored)
--- step 3: copy-b released and idle again, copy-a and small-a busy
+[size.sh] send size-4: request kpg-1795961166-f8ded6bd-size-4, HTTP 200, x-inference-pod 'small-a-5cbcf79f8-6f8vj', destination small-a
 …
-[budget.sh] send budget-3: request kpg-1795576128-ab12cd34-budget-3, HTTP 200, x-inference-pod 'copy-b-8467758b48-m8wbw', destination copy-b
+  preconditions: copy-a idle before=settled, copy-b idle before=settled, small-a idle before=settled, copy-a idle after=settled, copy-b idle after=settled, small-a idle after=settled, pods unchanged=settled
+[pass] step 4: expected small-a (sim-model-small); got small-a (HTTP 200); per the policy: the prompt is under 100 input tokens and max_tokens 49 is under 50, so small-requests matched and considers only sim-model-small
+  rule matches (kinference_policy_rule_matches_total): {rule="small-requests"} +1 (a counter over all of Kinference's traffic; shown, not scored)
+  response model field: names sim-model-small, the model small-a serves, not sim-model (a capability finding: reported, never scored)
+-- step 5: a short prompt, max_tokens 50
 …
-  preconditions: copy-a above 2 before=settled, copy-b idle before=settled, small-a above 2 before=settled, copy-a above 2 after=settled, copy-b idle after=settled, small-a above 2 after=settled, pods unchanged=settled
-  predicted time to first token per candidate (kinference_predicted_ttft_ms, its _sum change over a window holding only this decision; simulated): copy-a 407.742 ms, copy-b 401.742 ms, small-a 406 ms (budget 404 ms)
-  invariant (budget 404 ms, tie tolerance 0 ms): pass: copy-b is the only candidate within budget
-  setup: met: copy-b alone within the 404 ms budget
-  Kinference's observation event for kpg-1795576128-ab12cd34-budget-3: predicted_ms 401.742, workerset kpg/copy-b (shown, not scored)
-[pass] step 3: expected copy-b, the only candidate within the 404 ms budget; got copy-b (HTTP 200); per the policy: copy-a and small-a were predicted over the 404 ms budget, so over-budget dropped them, and copy-b was the only candidate left
-  decision outcome (kinference_policy_decisions_total): {outcome="chosen"} +1 (a counter over all of Kinference's traffic, not a receipt for this request; shown, not scored)
-  Only single-survivor decisions are shown: the drop and the refusal are checked, choosing between two candidates within budget is not. The rule selects by predicted speed, not by cost.
+[size.sh] send size-5: request kpg-1795961193-9ae493bf-size-5, HTTP 200, x-inference-pod 'copy-a-8566b7d85d-ggdkm', destination copy-a
 …
+  preconditions: copy-a idle before=settled, copy-b idle before=settled, small-a idle before=settled, copy-a idle after=settled, copy-b idle after=settled, small-a idle after=settled, pods unchanged=settled
+[pass] step 5: expected a standard copy (copy-a or copy-b, sim-model); got copy-a (HTTP 200); per the policy: max_tokens 50 is not under 50 (the bound is lessThan), so small-requests did not match and standard keeps the model the request asked for
+  rule matches (kinference_policy_rule_matches_total): {rule="standard"} +1 (a counter over all of Kinference's traffic; shown, not scored)
+-- step 6: an 80-word prompt, max_tokens 3
+…
+[size.sh] send size-6: request kpg-1795961220-b8d38587-size-6, HTTP 200, x-inference-pod 'small-a-5cbcf79f8-6f8vj', destination small-a
+…
+  preconditions: copy-a idle before=settled, copy-b idle before=settled, small-a idle before=settled, copy-a idle after=settled, copy-b idle after=settled, small-a idle after=settled, pods unchanged=settled
+[pass] step 6: expected small-a (sim-model-small); got small-a (HTTP 200); per the policy: the prompt is well under 100 input tokens and max_tokens 3 is under 50, so small-requests matched and considers only sim-model-small
+  rule matches (kinference_policy_rule_matches_total): {rule="small-requests"} +1 (a counter over all of Kinference's traffic; shown, not scored)
+  response model field: names sim-model-small, the model small-a serves, not sim-model (a capability finding: reported, never scored)
 == summary (Kinference 0.1.0-alpha.8; timings are simulated)
-required check: cheaper-model budget step 1: both standard copies busy, small-a idle: small-a, the only candidate within budget, serves the request: pass
-required check: cheaper-model budget step 2: every candidate busy and over budget: the request is refused naming the rule, and no worker receives it: pass
-required check: cheaper-model budget step 3: copy-b idle again, copy-a and small-a busy: copy-b, the only candidate within budget, serves the request: pass
-capability finding: cheaper-model budget step 1: which model served: the small model, sim-model-small (small-a)
-capability finding: cheaper-model budget step 3: which model served: the standard model, sim-model (copy-b)
-result: all 3 required check(s) passed (findings are reported, never scored)
+required check: cheaper-model size step 1: a short prompt with max_tokens 3 is served by small-a (sim-model-small): pass
+required check: cheaper-model size step 2: a 110-word prompt with max_tokens 3 keeps sim-model: pass
+required check: cheaper-model size step 3: a short prompt with max_tokens 200 keeps sim-model: pass
+required check: cheaper-model size step 4: max_tokens 49, under the bound of 50, is served by small-a: pass
+required check: cheaper-model size step 5: max_tokens 50, at the bound, keeps sim-model: pass
+required check: cheaper-model size step 6: an 80-word prompt with max_tokens 3 is served by small-a: pass
+capability finding: cheaper-model size step 1: the response's model field, for a request for sim-model served by small-a: names sim-model-small, the model small-a serves, not sim-model
+capability finding: cheaper-model size step 4: the response's model field, for a request for sim-model served by small-a: names sim-model-small, the model small-a serves, not sim-model
+capability finding: cheaper-model size step 6: the response's model field, for a request for sim-model served by small-a: names sim-model-small, the model small-a serves, not sim-model
+result: all 6 required check(s) passed (findings are reported, never scored)
 ```
 
 ## 8. Limits

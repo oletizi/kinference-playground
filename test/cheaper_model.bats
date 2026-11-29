@@ -344,7 +344,20 @@ inv() {
   grep -qF 'This is a teaching demo, not a deployment blueprint.' "$README" || return 1
   grep -qF '](../routing-policy/PRODUCTION-NOTES.md)' "$README" || return 1
   refute_file "$DEMO_SRC/PRODUCTION-NOTES.md" || return 1
-  tr '\n' ' ' < "$README" | tr -s ' ' | grep -qF 'produced by the playground'"'"'s test suite against stubbed responses, not by a cluster run'
+}
+
+@test "the cheaper-model sample report is a recorded size run, never the held-back budget scenario" {
+  local sample text
+  sample="$(awk '/^## Sample report/{p=1; next} /^## /{p=0} p' "$README")"
+  [ -n "$sample" ] || { echo "README has no Sample report section" >&2; return 1; }
+  text="$(tr '\n' ' ' <<<"$sample" | tr -s ' ')"
+  grep -qF 'This sample is a recorded run on these pins: an acceptance run of the size scenario' <<<"$text" || return 1
+  grep -qF '== scenario size (context kind-pg-accept, namespace kinference-playground)' <<<"$sample" || return 1
+  grep -qF 'result: all 6 required check(s) passed' <<<"$sample" || return 1
+  grep -qF "$HELD_BACK" <<<"$text" || { echo "the sample section does not say: $HELD_BACK" >&2; return 1; }
+  if grep -qE 'scenario budget|budget\.sh|cheaper-model budget step|stubbed' <<<"$sample"; then
+    echo "the sample section still shows a budget report or a stubbed sample" >&2; return 1
+  fi
 }
 
 @test "just run with an unknown scenario lists size and budget before reading any config" {
