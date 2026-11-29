@@ -22,6 +22,15 @@
 #   scn_header_policy <scenario> <ctx> <label> <name> <spec-sha256> <demo> <file>
 #                                the same for a demo whose scenarios describe
 #                                another pinned policy (scn_require_policy)
+#   scn_header_no_policy <scenario> <ctx> <demo>
+#                                the same for a demo whose scenarios need no
+#                                policy attached (scn_require_no_policy)
+#   scn_require_no_policy <ctx> <demo>
+#                                print that no policy is in effect; die,
+#                                changing nothing, if the pool's
+#                                spec.policyRef names anything, naming it and
+#                                "just demo <demo> policy-detach". It never
+#                                detaches another demo's policy itself.
 #   scn_require_example_policy <ctx>
 #                                print the policy in effect; die unless it is
 #                                the shipped example policy (the pinned name and
@@ -174,6 +183,26 @@ scn_require_policy() {
     return 0
   fi
   die "the scenarios run only while the $label as shipped (policy $wname, spec sha256 $wsha) is attached to pool $POLICY_POOL and adopted by Kinference: their explanations describe its rules, so they do not run against an edited or different policy. In effect now: $name (spec sha256 $sha, attached=$att, adopted=$adp). To restore the $label, from the top of the playground run: git checkout -- demos/$demo/$file, then: just demo $demo policy-apply"
+}
+
+scn_require_no_policy() {
+  local ctx="${1:-}" demo="${2:-}" pool raw
+  [ "$#" -eq 2 ] && [ -n "$ctx" ] && [ -n "$demo" ] || die "usage: scn_require_no_policy <kube-context> <demo>"
+  _policy_need_ns scn_require_no_policy
+  pool="$(_policy_read_pool "$ctx")" || exit 1
+  raw="$(_policy_ref_raw "$pool")" || die "cannot read spec.policyRef of pool $POLICY_POOL"
+  if [ -z "$raw" ]; then
+    printf 'policy in effect: none (pool %s has no spec.policyRef)\n' "$POLICY_POOL"
+    return 0
+  fi
+  die "the $demo scenarios run only while no policy is attached to pool $POLICY_POOL: with no policyRef Kinference does basic model routing, aliases included, and that is what they show. In effect now: $raw. The scenario changed nothing, and it never detaches another demo's policy itself. Detach it (the policy stays in the cluster; its demo's policy-apply attaches it again) with: just demo $demo policy-detach"
+}
+
+scn_header_no_policy() {
+  [ "$#" -eq 3 ] && [ -n "$1" ] && [ -n "$2" ] && [ -n "$3" ] ||
+    die "usage: scn_header_no_policy <scenario> <kube-context> <demo>"
+  _scn_header_lines "$1" "$2"
+  scn_require_no_policy "$2" "$3"
 }
 
 scn_require_example_policy() {

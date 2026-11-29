@@ -29,14 +29,25 @@
 #                              apply it in NAMESPACE, record it, attach it to
 #                              the pool (spec.policyRef) and wait until it is
 #                              in effect
+#   policy_detach <ctx>        refuse, changing nothing, unless install
+#                              recorded NAMESPACE and the pool and the pool's
+#                              spec.policyRef is set; then remove policyRef (a
+#                              JSON patch that first tests the name it read),
+#                              check the pool has none, and record what it
+#                              detached in .state/detached-policy. With no
+#                              policyRef, Kinference does basic model routing.
+#                              The policy object stays in the cluster
+#                              (uninstall deletes it); its demo's policy-apply
+#                              attaches it again
 #   policy_in_effect <ctx> [name]  see lib/policy_effect.sh
 #
 # Paths: the state is in the playground root's .state/ (lib/paths.sh), or
 # in INSTALL_DEMO_DIR/.state when that is set.
 # kinfctl is .state/bin/kinfctl (just demo routing-policy prereqs).
-# .state/applied-policy names the policy this checkout last applied;
-# it is only a hint (the pool's spec.policyRef is what is in effect), and
-# uninstall and cluster-down remove it.
+# .state/applied-policy names the policy this checkout last applied, and
+# .state/detached-policy the policyRef policy-detach last removed; both are
+# only hints (the pool's spec.policyRef is what is in effect), and uninstall
+# and cluster-down remove them.
 
 _POLICY_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/paths.sh
@@ -176,17 +187,20 @@ _policy_owned_uid() {
   printf '%s\n' "$live"
 }
 
-# _policy_need_owned_pool <ctx>: die, changing nothing, unless the ownership
-# record holds NAMESPACE and the pool, that is, install created both. A pool
-# of the same name that someone else made is never patched.
+# _policy_need_owned_pool <ctx> [verb]: die, changing nothing, unless the
+# ownership record holds NAMESPACE and the pool, that is, install created
+# both. A pool of the same name that someone else made is never patched.
+# <verb> is the recipe (policy-apply, the default, or policy-detach).
 _policy_need_owned_pool() {
-  local ctx="$1" e missing=()
+  local ctx="$1" verb="${2:-policy-apply}" e missing=() what
   _own_load "$ctx"
   for e in "namespace/$NAMESPACE" "$POLICY_POOL_RES/$NAMESPACE/$POLICY_POOL"; do
     _own_recorded "$e" "$_OWN_REC" || missing+=("$e")
   done
   [ "${#missing[@]}" -eq 0 ] && return 0
-  die "policy-apply attaches only to the pool install created, and these are not in the playground's ownership record: ${missing[*]} (context $ctx). policy-apply changed nothing. Run install first: just demo routing-policy install"
+  what="attaches only to"
+  [ "$verb" = policy-apply ] || what="changes only"
+  die "$verb $what the pool install created, and these are not in the playground's ownership record: ${missing[*]} (context $ctx). $verb changed nothing. Run install first: just demo routing-policy install"
 }
 
 policy_apply() {
@@ -255,4 +269,29 @@ policy_apply() {
     fi
     sleep "$poll"
   done
+}
+
+policy_detach() {
+  local ctx="${1:-}" pool raw patch state
+  [ "$#" -eq 1 ] && [ -n "$ctx" ] || die "usage: policy_detach <kube-context>"
+  _policy_need_ns policy_detach
+  _policy_need_owned_pool "$ctx" policy-detach
+  pool="$(_policy_read_pool "$ctx")" || exit 1
+  raw="$(_policy_ref_raw "$pool")" || die "cannot read spec.policyRef of pool $POLICY_POOL"
+  [ -n "$raw" ] ||
+    die "pool $POLICY_POOL in namespace $NAMESPACE has no spec.policyRef: no policy is attached, so there is nothing to detach (context $ctx). policy-detach changed nothing"
+  # The test guards against a policyRef changed since the read.
+  patch="$(jq -c -n --arg n "${raw##*/}" \
+    '[{op: "test", path: "/spec/policyRef/name", value: $n}, {op: "remove", path: "/spec/policyRef"}]')" ||
+    die "cannot build the policyRef patch"
+  kubectl --context "$ctx" patch "$POLICY_POOL_RES" "$POLICY_POOL" -n "$NAMESPACE" --type json \
+    "--field-manager=$POLICY_FIELD_MANAGER" -p "$patch" >/dev/null ||
+    die "cannot remove spec.policyRef from pool $POLICY_POOL in namespace $NAMESPACE (context $ctx); it named $raw. If it changed meanwhile, run policy-detach again"
+  pool="$(_policy_read_pool "$ctx")" || exit 1
+  [ -z "$(_policy_ref_raw "$pool")" ] ||
+    die "pool $POLICY_POOL in namespace $NAMESPACE still has spec.policyRef after the patch: $(_policy_ref_raw "$pool") (context $ctx)"
+  state="$(_policy_demo_dir)/.state"
+  mkdir -p "$state" || die "cannot create $state"
+  printf '%s\n' "$raw" >"$state/detached-policy" || die "cannot write $state/detached-policy"
+  log "pool $POLICY_POOL: spec.policyRef removed (it named $raw); recorded in $state/detached-policy. Kinference now does basic model routing. The policy itself is still in the cluster (uninstall deletes what the playground recorded); to attach it again, run its demo's policy-apply, e.g. just demo routing-policy policy-apply"
 }

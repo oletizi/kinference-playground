@@ -19,6 +19,8 @@
 #                             while any simulator has requests
 #   copies_membership         one JSON line: each copy's pods (name, uid,
 #                             restarts, ip), to compare before and after
+#   sims_membership <sim>...  the same for any simulators (pods labelled
+#                             app.kubernetes.io/name=<sim>), sorted by name
 #
 # Busy: the copies run --max-num-seqs=1, so with n
 # held-open, non-streamed requests of SCN_BUSY_PROMPT_WORDS words and
@@ -159,10 +161,11 @@ _scn_copy_ip() {
   printf '%s\n' "$ip"
 }
 
-# _scn_queue_mean <copy> <ip>: Kinference's queue mean for the copy.
+# _scn_queue_mean <copy> <ip> [model]: Kinference's queue mean for the copy,
+# in its series for <model> (default MODEL_NAME).
 _scn_queue_mean() {
-  local page model v
-  model="$(_scn_model)" || exit 1
+  local page model="${3:-}" v
+  if [ -z "$model" ]; then model="$(_scn_model)" || exit 1; fi
   page="$(_scn_kinference_metrics)" || exit 1
   v="$(_scn_metric kinference_worker_queued_prompts_mean30s "model=\"$model\"" "worker=\"$2:$SCN_COPY_PORT\"" <<<"$page")" ||
     die "Kinference reports no kinference_worker_queued_prompts_mean30s for $1 (model=\"$model\", worker=\"$2:$SCN_COPY_PORT\"): it has not scraped that copy"
@@ -318,11 +321,16 @@ reset_caches() {
   echo "$ok"
 }
 
-copies_membership() {
-  local a b
-  a="$(_scn_pods copy-a)" || exit 1
-  b="$(_scn_pods copy-b)" || exit 1
-  jq -nc --argjson a "$a" --argjson b "$b" '[($a, $b) | .items[] | {name: .metadata.name, uid: .metadata.uid,
-    restarts: [.status.containerStatuses[]?.restartCount], ip: .status.podIP}] | sort_by(.name)' ||
-    die "cannot read the copies' pods"
+sims_membership() {
+  local s pods all="[]"
+  [ "$#" -gt 0 ] || die "usage: sims_membership <simulator>..."
+  for s in "$@"; do
+    pods="$(_scn_pods "$s")" || exit 1
+    all="$(jq -c --argjson p "$pods" '. + [$p.items[] | {name: .metadata.name, uid: .metadata.uid,
+      restarts: [.status.containerStatuses[]?.restartCount], ip: .status.podIP}]' <<<"$all")" ||
+      die "cannot read the pods of $s"
+  done
+  jq -c 'sort_by(.name)' <<<"$all" || die "cannot sort the simulators' pods"
 }
+
+copies_membership() { sims_membership copy-a copy-b; }

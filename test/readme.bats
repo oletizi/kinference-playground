@@ -57,3 +57,33 @@ BURST_DIR="$REPO_ROOT/demos/provider-burst"
   grep -qF '](PRODUCTION-NOTES.md)' "$readme" || return 1
   grep -qF '](../routing-policy/PRODUCTION-NOTES.md)' "$readme" || return 1
 }
+
+ALIASES_DIR="$REPO_ROOT/demos/model-aliases"
+
+@test "the model-aliases README names every recipe and the simulated-timings line" {
+  local readme="$ALIASES_DIR/README.md" recipes r
+  recipes="$(awk '/^[a-z][a-z-]*( [A-Z]+=[^:]*)?:/ { sub(/[ :].*/, ""); print }' "$ALIASES_DIR/Justfile")"
+  [ -n "$recipes" ] || { echo "no recipes found in $ALIASES_DIR/Justfile" >&2; return 1; }
+  for r in $recipes; do
+    grep -qF "just demo model-aliases $r" "$readme" ||
+      { echo "the model-aliases README does not name: just demo model-aliases $r" >&2; return 1; }
+  done
+  grep -qF '**Timings are simulated.**' "$readme" ||
+    { echo "the model-aliases README has no simulated-timings line" >&2; return 1; }
+}
+
+@test "the model-aliases README is a teaching demo linking the shared production notes" {
+  local readme="$ALIASES_DIR/README.md"
+  grep -qF 'This is a teaching demo, not a deployment blueprint.' "$readme" || return 1
+  grep -qF '](../routing-policy/PRODUCTION-NOTES.md)' "$readme" || return 1
+  refute_file "$ALIASES_DIR/PRODUCTION-NOTES.md"
+}
+
+@test "the model-aliases README says the shared alias's split is not load spreading, quoting Kinference" {
+  local readme="$ALIASES_DIR/README.md"
+  grep -qF 'Kinference reported: "tokenize failed; picking on load alone"' "$readme" || return 1
+  grep -qiF 'not load spreading' "$readme" || return 1
+  grep -qF "no workers serve model \`no-such-model\`" "$readme" || return 1
+  grep -qF 'routing-policy' "$readme" || return 1
+  grep -qF 'fail closed' "$readme" || return 1
+}

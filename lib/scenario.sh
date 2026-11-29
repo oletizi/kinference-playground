@@ -14,19 +14,25 @@
 #                      picks. Dies naming GATEWAY_LOCAL_PORT and the port if
 #                      it is taken.
 #   gw_close           stop every forward and held request (scn_cleanup)
-#   send <id> <tenant> <prompt-file>
-#                      one request through the gateway; prints one JSON line
-#                      {id, request_id, status, destination, rule, pod}.
+#   send <id> <tenant> <prompt-file> [model]
+#                      one request through the gateway, for <model> (default
+#                      MODEL_NAME); prints one JSON line {id, request_id,
+#                      status, destination, rule, pod, model, models, text}:
+#                      model is the one asked for, models the distinct model
+#                      fields of the response's chunks (a 200's; [] if none),
+#                      text Kinference's no-workers 503 body (else "").
 #                      With SCN_EVIDENCE_DIR set, each response's headers and
 #                      body are kept there as <request-id>.headers and .body.
 #   report_line <step> <expect> <actual-json> <explanation> <source>
 #                      one report line. <source> policy-reading prints the
 #                      explanation after "per the policy:". <source>
 #                      kinference is accepted only for a 403 whose body named
-#                      a rule: the library writes "Kinference reported: ..."
-#                      from that rule itself, and any explanation follows as
-#                      "(per the policy: ...)". Kinference gives no reason on
-#                      a 200, so nothing else may be labelled as its report.
+#                      a rule, or a 503 whose body is Kinference's no-workers
+#                      text: the library writes "Kinference reported: ..."
+#                      from that rule or text itself, and any explanation
+#                      follows as "(per the policy: ...)". Kinference gives
+#                      no reason on a 200, so nothing else may be labelled as
+#                      its report.
 #   scn_cleanup        stop everything this library started; never fails
 #
 # Processes and traps: the scenario runner owns the traps. gw_open and
@@ -44,9 +50,13 @@
 # x-inference-pod (the simulator sets it from POD_NAME; the gateway passes it
 # through), mapped by pod name prefix and, when the response names it,
 # namespace: copy-a-* and copy-b-* in NAMESPACE, provider-standin-* in the
-# provider stand-in's namespace. A 403 whose body names a rule is a refusal:
-# Kinference picked no destination (destination "none"). Anything else is
-# "unknown": a destination is never guessed or inferred from counters.
+# provider stand-in's namespace, and <simulator>-<hash>-<hash> in NAMESPACE
+# for any other simulator gw_open forwarded (a demo's additions). A 403 whose
+# body names a rule is a refusal, and a 503 naming no pod whose whole body is
+# "no workers serve model `<model>`" is Kinference finding no worker set for
+# the model: either way Kinference picked no destination (destination
+# "none"). Anything else is "unknown": a destination is never guessed or
+# inferred from counters.
 
 _SCN_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/ownership.sh
@@ -249,10 +259,11 @@ _scn_prompt() {
   cat "$1"
 }
 
-# _scn_chat_json <content> <max_tokens> <stream:true|false>: a chat request body.
+# _scn_chat_json <content> <max_tokens> <stream:true|false> [model]: a chat
+# request body, for <model> (default MODEL_NAME).
 _scn_chat_json() {
-  local model
-  model="$(_scn_model)" || exit 1
+  local model="${4:-}"
+  if [ -z "$model" ]; then model="$(_scn_model)" || exit 1; fi
   jq -nc --arg m "$model" --arg c "$1" --argjson t "$2" --argjson s "$3" \
     '{model: $m, messages: [{role: "user", content: $c}], max_tokens: $t, stream: $s}' ||
     die "cannot build a request body"
@@ -271,26 +282,50 @@ _scn_header() {
   awk -v n="$2:" 'tolower($1) == n { v = $2; sub(/\r$/, "", v); print v; exit }' "$1"
 }
 
-# _scn_destination <pod> <namespace-header>: copy-a, copy-b, provider or unknown.
+# _scn_demo_sim <pod>: the simulator gw_open forwarded (other than
+# routing-policy's copies) whose Deployment made <pod>: the pod is named
+# <simulator>-<replicaset hash>-<pod hash>. Nothing if none matches.
+_scn_demo_sim() {
+  local s rest
+  for s in ${SCN_SIMULATORS[@]+"${SCN_SIMULATORS[@]}"}; do
+    case "$s" in copy-a|copy-b) continue ;; esac
+    rest="${1#"$s"-}"
+    if [ "$rest" != "$1" ] && [[ "$rest" =~ ^[a-z0-9]+-[a-z0-9]+$ ]]; then printf '%s\n' "$s"; return 0; fi
+  done
+}
+
+# _scn_destination <pod> <namespace-header>: copy-a, copy-b, provider, a
+# demo simulator's name, or unknown.
 _scn_destination() {
   local d want
   case "$1" in
     copy-a-?*) d="copy-a"; want="$NAMESPACE" ;;
     copy-b-?*) d="copy-b"; want="$NAMESPACE" ;;
     "$SCN_PROVIDER_POD_PREFIX"?*) d=provider; want="$NAMESPACE$OWN_PROVIDER_NS_SUFFIX" ;;
-    *) echo unknown; return 0 ;;
+    *)
+      d="$(_scn_demo_sim "$1")"; want="$NAMESPACE"
+      if [ -z "$d" ]; then echo unknown; return 0; fi ;;
   esac
   if [ -n "$2" ] && [ "$2" != "$want" ]; then echo unknown; else echo "$d"; fi
 }
 
+# _scn_response_models <body-file>: the distinct model fields of the
+# response's JSON lines and server-sent-event chunks, as a JSON array.
+_scn_response_models() {
+  sed 's/^data: //' "$1" | jq -cR -s '[split("\n")[] | fromjson? | objects | .model | strings] | unique' ||
+    die "send: cannot read the model fields of the response in $1"
+}
+
 send() {
-  local id="${1:-}" tenant="${2:-}" file="${3:-}" port prompt body rid out code pod ns dest=unknown rule=""
-  [ "$#" -eq 3 ] || die "usage: send <id> <tenant> <prompt-file>"
+  local id="${1:-}" tenant="${2:-}" file="${3:-}" model="${4:-}" port prompt body rid out code pod ns dest=unknown rule=""
+  local text="" got re models="[]"
+  [ "$#" -eq 3 ] || [ "$#" -eq 4 ] || die "usage: send <id> <tenant> <prompt-file> [model]"
   [[ "$id" =~ ^[A-Za-z0-9._-]+$ ]] || die "send: id '$id' must be letters, digits, '.', '_' or '-'"
   [ -n "$tenant" ] || die "send: tenant is empty"
+  if [ -z "$model" ]; then model="$(_scn_model)" || exit 1; fi
   port="$(_scn_port gateway)" || exit 1
   prompt="$(_scn_prompt "$file")" || exit 1
-  body="$(_scn_chat_json "$prompt" "$SCN_SEND_MAX_TOKENS" true)" || exit 1
+  body="$(_scn_chat_json "$prompt" "$SCN_SEND_MAX_TOKENS" true "$model")" || exit 1
   rid="$(_scn_request_id "$id")" || exit 1
   out="$_SCN_TMP/send-$rid"
   code="$(curl -sS -o "$out.body" -D "$out.headers" -w '%{http_code}' --max-time "$SCN_REQUEST_MAX_SECONDS" \
@@ -311,7 +346,19 @@ send() {
       else
         log "send $id: the 403 body for $rid does not match Kinference's recorded refusal shape; body: $(head -c 300 "$out.body" | tr '\n' ' ')"
       fi ;;
+    503)
+      # Kinference's answer when no worker set serves the model, as recorded
+      # on the pinned stack: plain text, no x-inference-pod.
+      got="$(head -c 300 "$out.body")"
+      # shellcheck disable=SC2016 # the backticks are literal
+      re='^no workers serve model `[^`]+`$'
+      if [ -z "$pod" ] && [[ "$got" =~ $re ]]; then
+        dest=none; text="$got"
+      else
+        log "send $id: the 503 body for $rid does not match Kinference's recorded no-workers shape; body: $(tr '\n' ' ' <<<"$got")"
+      fi ;;
   esac
+  if [ "$code" = 200 ]; then models="$(_scn_response_models "$out.body")" || exit 1; fi
   if [ -n "${SCN_EVIDENCE_DIR:-}" ]; then
     if ! { mkdir -p "$SCN_EVIDENCE_DIR" && cp "$out.headers" "$SCN_EVIDENCE_DIR/$rid.headers" &&
       cp "$out.body" "$SCN_EVIDENCE_DIR/$rid.body"; }; then
@@ -320,22 +367,27 @@ send() {
   fi
   log "send $id: request $rid, HTTP $code, x-inference-pod '${pod}', destination $dest${rule:+, rule $rule}"
   jq -nc --arg id "$id" --arg rid "$rid" --argjson s "$code" --arg d "$dest" --arg r "$rule" --arg p "$pod" \
-    '{id: $id, request_id: $rid, status: $s, destination: $d, rule: $r, pod: $p}' ||
+    --arg m "$model" --argjson ms "$models" --arg t "$text" \
+    '{id: $id, request_id: $rid, status: $s, destination: $d, rule: $r, pod: $p, model: $m, models: $ms, text: $t}' ||
     die "send: cannot print the result of $rid"
 }
 
 report_line() {
-  local why dest status rule got
+  local why dest status rule got text
   [ "$#" -eq 5 ] || die "usage: report_line <step> <expect> <actual-json> <explanation> <source>"
   case "$5" in kinference|policy-reading) ;; *) die "report_line: source must be kinference or policy-reading, not '$5'" ;; esac
   dest="$(jq -er '.destination' <<<"$3" 2>/dev/null)" || die "report_line: '$3' is not a send result"
   status="$(jq -er '.status' <<<"$3")" || die "report_line: '$3' has no status"
   rule="$(jq -r '.rule // ""' <<<"$3")" || die "report_line: cannot read the rule of '$3'"
+  text="$(jq -r '.text // ""' <<<"$3")" || die "report_line: cannot read the text of '$3'"
   got="$dest (HTTP $status${rule:+, rule $rule})"
-  if [ "$5" = kinference ]; then
+  if [ "$5" = kinference ] && [ "$status" = 503 ] && [ -n "$text" ]; then
+    # Kinference's no-workers body, verbatim (send keeps it only in that shape).
+    why="Kinference reported: $text${4:+ (per the policy: $4)}"
+  elif [ "$5" = kinference ]; then
     # Only a refusal naming a rule carries Kinference's own reason.
     [ "$status" = 403 ] && [ -n "$rule" ] ||
-      die "report_line step $1: source kinference needs a 403 whose body named a rule; this result is HTTP $status with rule '$rule', so Kinference reported no reason"
+      die "report_line step $1: source kinference needs a 403 whose body named a rule or a 503 with Kinference's no-workers text; this result is HTTP $status with rule '$rule', so Kinference reported no reason"
     why="Kinference reported: every candidate was excluded by rule \`$rule\`${4:+ (per the policy: $4)}"
   else
     why="per the policy: $4"

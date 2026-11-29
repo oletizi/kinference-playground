@@ -133,8 +133,8 @@ uninstall_all() {
   dir="$(_install_demo_dir)" || exit 1
   state="$(_install_state_dir)" || exit 1
   own_cleanup "$ctx"
-  # The applied policy went with the cluster objects; drop the hint that
-  # names it (.state/applied-policy, see lib/policy.sh).
-  rm -f "$state/applied-policy"
+  # The applied policy went with the cluster objects; drop the hints that
+  # name it (.state/applied-policy and .state/detached-policy, see lib/policy.sh).
+  rm -f "$state/applied-policy" "$state/detached-policy"
   log "uninstalled everything the playground recorded (context $ctx)"
 }

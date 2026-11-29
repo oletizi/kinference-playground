@@ -4,8 +4,12 @@
 # lib/scenario_measure.sh's metric readers); do not source or execute it on
 # its own. Both only read the forwards gw_open opened, so they can run in $(...).
 #
-#   wait_idle <copy> <timeout-seconds>
-#       settled | changed | timeout. Idle means nothing at all on the copy:
+#   wait_idle <copy> <timeout-seconds> [model]
+#       settled | changed | timeout. With <model>, <copy> may be any
+#       simulator gw_open forwarded (SCN_SIMULATORS), and Kinference's queue
+#       series is read for that model (a demo simulator serving its own
+#       model); without it, one of routing-policy's copies and MODEL_NAME.
+#       Idle means nothing at all on the copy:
 #       its own vllm:num_requests_waiting and vllm:num_requests_running are 0
 #       and Kinference's kinference_worker_queued_prompts_mean30s for it is
 #       0, on two reads SCN_SETTLE_SECONDS apart (settled). When the time is
@@ -13,6 +17,10 @@
 #       Use it before any step that needs the copies idle (the cache steps,
 #       the start of a scenario); wait_queue_settled ... below <threshold>
 #       is the policy's view (a copy Kinference will not drop) and is not idle.
+#
+#   idle_still <simulator> <model>
+#       settled | changed: one more read pair, right after a probe, with
+#       wait_idle's idle test. settled only when both reads are idle.
 #
 #   provider_saw <request-id> <since>
 #       absent | present | uncovered: whether the provider stand-in received
@@ -56,31 +64,37 @@
 #       decision-outcome counter over all of Kinference's traffic, to show
 #       next to a step (scn_decision_delta); never a per-request receipt.
 
-# _scn_idle_read <copy> <port> <ip>: "<waiting> <running> <mean> <idle|busy>".
+# _scn_idle_read <copy> <port> <ip> [model]: "<waiting> <running> <mean> <idle|busy>".
 _scn_idle_read() {
   local page w r m state=busy
   page="$(_scn_get "$2" /metrics "$1's metrics")" || exit 1
   w="$(_scn_metric 'vllm:num_requests_waiting' <<<"$page")" || die "$1's metrics have no vllm:num_requests_waiting"
   r="$(_scn_metric 'vllm:num_requests_running' <<<"$page")" || die "$1's metrics have no vllm:num_requests_running"
-  m="$(_scn_queue_mean "$1" "$3")" || exit 1
+  m="$(_scn_queue_mean "$1" "$3" "${4:-}")" || exit 1
   if awk -v w="$w" -v r="$r" -v m="$m" 'BEGIN { exit !(w + 0 == 0 && r + 0 == 0 && m + 0 == 0) }'; then state=idle; fi
   printf '%s %s %s %s\n' "$w" "$r" "$m" "$state"
 }
 
+# _scn_idle_target <copy> [model]: die unless <copy> is a copy (no model)
+# or a forwarded simulator (with a model).
+_scn_idle_target() {
+  if [ -n "${2:-}" ]; then _scn_sim "$1"; else _scn_copy "$1"; fi
+}
+
 wait_idle() {
-  local copy="${1:-}" timeout="${2:-}" port ip now deadline a b reached=0 result
+  local copy="${1:-}" timeout="${2:-}" model="${3:-}" port ip now deadline a b reached=0 result
   local w1 r1 m1 s1 w2 r2 m2 s2
-  [ "$#" -eq 2 ] || die "usage: wait_idle <copy> <timeout-seconds>"
-  _scn_copy "$copy"
+  [ "$#" -eq 2 ] || [ "$#" -eq 3 ] || die "usage: wait_idle <copy> <timeout-seconds> [model]"
+  _scn_idle_target "$copy" "$model"
   [[ "$timeout" =~ ^[0-9]+$ ]] || die "wait_idle: timeout '$timeout' must be a whole number of seconds"
   port="$(_scn_port "$copy")" || exit 1
   ip="$(_scn_copy_ip "$copy")" || exit 1
   now="$(date +%s)" || die "cannot read the time"
   deadline=$(( now + timeout ))
   while :; do
-    a="$(_scn_idle_read "$copy" "$port" "$ip")" || exit 1
+    a="$(_scn_idle_read "$copy" "$port" "$ip" "$model")" || exit 1
     sleep "$SCN_SETTLE_SECONDS"
-    b="$(_scn_idle_read "$copy" "$port" "$ip")" || exit 1
+    b="$(_scn_idle_read "$copy" "$port" "$ip" "$model")" || exit 1
     read -r w1 r1 m1 s1 <<<"$a"
     read -r w2 r2 m2 s2 <<<"$b"
     if [ "$s1" = idle ] && [ "$s2" = idle ]; then result=settled; break; fi
@@ -93,6 +107,23 @@ wait_idle() {
     sleep "$SCN_POLL_SECONDS"
   done
   log "$copy idle check: waiting $w1 then $w2, running $r1 then $r2 (the copy); queue mean $m1 then $m2 (Kinference); ${SCN_SETTLE_SECONDS}s apart: $result"
+  echo "$result"
+}
+
+idle_still() {
+  local sim="${1:-}" model="${2:-}" port ip a b result=changed
+  local w1 r1 m1 s1 w2 r2 m2 s2
+  [ "$#" -eq 2 ] && [ -n "$model" ] || die "usage: idle_still <simulator> <model>"
+  _scn_sim "$sim"
+  port="$(_scn_port "$sim")" || exit 1
+  ip="$(_scn_copy_ip "$sim")" || exit 1
+  a="$(_scn_idle_read "$sim" "$port" "$ip" "$model")" || exit 1
+  sleep "$SCN_SETTLE_SECONDS"
+  b="$(_scn_idle_read "$sim" "$port" "$ip" "$model")" || exit 1
+  read -r w1 r1 m1 s1 <<<"$a"
+  read -r w2 r2 m2 s2 <<<"$b"
+  if [ "$s1" = idle ] && [ "$s2" = idle ]; then result=settled; fi
+  log "$sim idle after the request: waiting $w1 then $w2, running $r1 then $r2 (the simulator); queue mean $m1 then $m2 (Kinference); ${SCN_SETTLE_SECONDS}s apart: $result"
   echo "$result"
 }
 

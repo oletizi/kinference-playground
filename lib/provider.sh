@@ -151,14 +151,15 @@ _provider_dispatch() {
 }
 
 provider_up() { _provider_dispatch up; }
-# provider_down also drops .state/applied-policy, the hint naming the policy
-# this checkout last applied (lib/policy.sh); the pool's policyRef in the
-# cluster stays the record of what is in effect.
+# provider_down also drops .state/applied-policy and .state/detached-policy,
+# the hints naming the policy this checkout last applied or detached
+# (lib/policy.sh); the pool's policyRef in the cluster stays the record of
+# what is in effect.
 provider_down() {
   local state
   state="$(_provider_state_dir)" || exit 1
   _provider_dispatch down
-  rm -f "$state/applied-policy"
+  rm -f "$state/applied-policy" "$state/detached-policy"
 }
 
 provider_context() {
