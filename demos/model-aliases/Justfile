@@ -1,7 +1,7 @@
 set shell := ["bash", "-cu"]
 
-# Every recipe first refuses a config.local.env or .state/ left in this
-# directory by the earlier per-demo layout: both now sit at the playground
+# Every recipe first refuses a config.local.env or .state/ left in any
+# demo directory (this one or another) by the earlier per-demo layout: both now sit at the playground
 # root (lib/paths.sh), shared by every demo, and the shared cluster setup is
 # in base/. This demo attaches no policy, so it has no policy-check,
 # policy-apply or listing recipes.

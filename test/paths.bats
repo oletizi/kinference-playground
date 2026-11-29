@@ -67,6 +67,34 @@ paths() {
   assert_output_has "found $(cd "$demo" && pwd)/.state from an earlier playground layout" || return 1
 }
 
+@test "another demo's recipe refuses routing-policy's old config and state" {
+  # Before the move, config.local.env and .state/ could only sit in
+  # demos/routing-policy/; every demo's recipes must find them there.
+  local pg f msg
+  pg="$(cd "$WORK" && pwd -P)/pg"
+  mkdir -p "$pg/demos"
+  cp -R "$REPO_ROOT/lib" "$pg/lib"
+  cp -R "$REPO_ROOT/base" "$pg/base"
+  cp -R "$REPO_ROOT/demos/provider-burst" "$pg/demos/provider-burst"
+  cp -R "$REPO_ROOT/demos/routing-policy" "$pg/demos/routing-policy"
+  for f in config.local.env .state; do
+    rm -rf "$pg/demos/routing-policy/config.local.env" "$pg/demos/routing-policy/.state"
+    if [ "$f" = .state ]; then mkdir "$pg/demos/routing-policy/.state"; else
+      printf 'PROVIDER=libvirt\n' > "$pg/demos/routing-policy/config.local.env"; fi
+    msg="[error] found $pg/demos/routing-policy/$f from an earlier playground layout; move config.local.env and .state/ to the playground root ($pg) and rerun"
+    run just --justfile "$pg/demos/provider-burst/Justfile" \
+      --working-directory "$pg/demos/provider-burst" config
+    assert_status 1 || return 1
+    assert_output_has "$msg" || return 1
+    assert_output_lacks "PROVIDER" || return 1
+    refute_file "$pg/config.local.env" || return 1
+    # A scenario's prelude refuses the same way.
+    run env -u INSTALL_DEMO_DIR bash -c "source '$pg/demos/provider-burst/scenarios/prelude.sh' ctx"
+    assert_status 1 || return 1
+    assert_eq "$msg" "$output" || return 1
+  done
+}
+
 @test "second demo sees the first demo's cluster" {
   # A scratch playground: the real lib/ and base/, two demos, one root config.
   local pg="$WORK/pg" a b
@@ -101,14 +129,18 @@ paths() {
 }
 
 @test "every demo Justfile recipe refuses the old per-demo layout first" {
-  local jf="$REPO_ROOT/demos/routing-policy/Justfile" r body first
-  for r in $(just --justfile "$jf" --summary); do
-    body="$(just --justfile "$jf" --show "$r")" || return 1
-    # The first command line of the recipe (after its name line).
-    first="$(printf '%s\n' "$body" | grep -v '^#' | sed -n '2p')"
-    case "$first" in
-      *"pg_refuse_old_layout ."*) ;;
-      *) printf 'recipe %s does not start with pg_refuse_old_layout .:\n%s\n' "$r" "$body" >&2; return 1 ;;
-    esac
+  local jf r body first n=0
+  for jf in "$REPO_ROOT"/demos/*/Justfile; do
+    n=$((n + 1))
+    for r in $(just --justfile "$jf" --summary); do
+      body="$(just --justfile "$jf" --show "$r")" || return 1
+      # The first command line of the recipe (after its name line).
+      first="$(printf '%s\n' "$body" | grep -v '^#' | sed -n '2p')"
+      case "$first" in
+        *"pg_refuse_old_layout ."*) ;;
+        *) printf '%s: recipe %s does not start with pg_refuse_old_layout .:\n%s\n' "$jf" "$r" "$body" >&2; return 1 ;;
+      esac
+    done
   done
+  [ "$n" -ge 5 ] || { printf 'expected at least 5 demo Justfiles, found %s\n' "$n" >&2; return 1; }
 }
