@@ -39,6 +39,13 @@ Before the policy goes in, `kinfctl`, Kinference's own policy checker, checks it
 scenario sends three requests, one for each case above, and prints where each went and
 which part of the policy explains it.
 
+Where a served request went is read from its response's `x-inference-pod` header. When
+the provider stand-in serves a request, the simulator sets that header itself; Kinference
+does not add it. An external provider would not send one, so with a real provider you
+would need its own logs, or another per-request record, to see where a request went.
+[Production notes](/demos/provider-burst/production-notes/#the-destination-header-comes-from-the-stand-in)
+covers this.
+
 ## What you need
 
 - **The playground cluster.** If you set one up for another demo, this demo uses it as it

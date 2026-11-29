@@ -62,3 +62,18 @@ test('every hand-written page exists', () => {
 		assert.ok(body(path).length > 200, `${path} has no content beyond frontmatter and markers`);
 	}
 });
+
+// "The lab" is the private research setup; public pages say "a recorded run on these pins".
+// The demo docs are the sources of the synced walkthroughs and production notes.
+test('no public page or demo doc mentions the lab', () => {
+	const demosDir = join(siteRoot, '..', 'demos');
+	const demoDocs = readdirSync(demosDir).flatMap((demo) =>
+		['README.md', 'PRODUCTION-NOTES.md'].map((name) => join(demosDir, demo, name)).filter((path) => existsSync(path)),
+	);
+	const components = join(siteRoot, 'src', 'components');
+	const files = [...demoDocs, ...markdownFiles(docsDir), ...markdownFiles(templateDir)];
+	files.push(...readdirSync(components).map((name) => join(components, name)));
+	for (const path of files) {
+		assert.ok(!/\bthe lab\b/i.test(readFileSync(path, 'utf8')), `${path} mentions "the lab"`);
+	}
+});

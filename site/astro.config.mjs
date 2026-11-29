@@ -8,7 +8,7 @@ export default defineConfig({
 	integrations: [
 		starlight({
 			title: 'kinference-playground',
-			description: 'Runnable demos for Kinference routing policies on Kubernetes, with simulated model servers.',
+			description: 'Runnable Kinference demos on one Kubernetes cluster, with simulated model servers.',
 			favicon: '/favicon.svg',
 			// Long lines wrap inside the code panel, keeping their indent; copy still copies the original.
 			expressiveCode: { defaultProps: { wrap: true, preserveIndent: true } },

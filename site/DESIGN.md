@@ -40,9 +40,9 @@ The landing page is left-aligned, one column, at the same measure as the docs.
 +-------------------------------------------------------------+
 | kinference-playground                      [search] [GitHub] |
 +-------------------------------------------------------------+
-| Runnable demos for Kinference routing policies.             |
-| One plain sentence: what you run and what you see.          |
-| [Choose a demo]  [See how the policy works]                 |
+| Run Kinference on one cluster and watch where each request  |
+| goes. One plain lede: one cluster, one pattern per demo.    |
+| [Choose a demo]  [Routing policy concepts]                  |
 |                                                             |
 |  request   tenant: research                                 |
 |     |                                                       |
@@ -77,7 +77,7 @@ Doc pages use Starlight's layout, with theme tokens applied: a sidebar group per
 
 ### Principles
 
-1. **The signature is the policy's own decision trace.** The landing drawing is a real step from the walkthrough (busy-copies step 2), drawn in the policy's own stage names. It shows what Kinference does, not a picture of infrastructure.
+1. **The signature is the policy's own decision trace.** The landing drawing is a real step from the routing-policy walkthrough (busy-copies step 2), captioned as that demo's, drawn in the policy's own stage names. It shows what Kinference does, not a picture of infrastructure.
 2. **Amber means the path taken.** It is spent once per diagram, and on nothing decorative.
 3. **Code is content.** Monospace appears only where the text is code: commands, YAML and field names.
 4. **Quiet chrome.** No eyebrow labels, no cards, no gradients and no shadows. Structure comes from rules and spacing.
@@ -147,4 +147,10 @@ Screenshots of the landing page and each new demo's overview, walkthrough and (f
 - **"such as chat" read as a typo.** The hook is plain text, so the alias had no code styling. Fixed: it is quoted.
 - **A walkthrough's links to the routing-policy README went to GitHub.** Fixed: a link to any demo's README or PRODUCTION-NOTES now lands on that demo's page on the site, anchor kept. The link check passes on every one.
 - **Not fixed here: long group names wrap in the sidebar.** "Batch work where there is room" and "A smaller model for small requests" take two lines at 1280px. They read clearly, and shortening them would make them less plain.
-- **Not fixed here: README wording on the site.** The model-aliases walkthrough says "the lab saw" in its shared-alias note. The README is the source of truth for the walkthrough, so changing that wording is a README change, as in Pass 4.
+
+Fix round, after review:
+
+- **The hero described one demo.** The headline ("Run a Kinference routing policy and watch it decide"), the lede (two copies, an example policy) and the secondary action all spoke for routing policy alone. Re-planned against this record: keep the trace as the one signature, but let the words cover the set. Fixed: the headline is "Run Kinference on one cluster and watch where each request goes"; the lede says Kinference is an inference control plane for Kubernetes and each demo is one pattern a platform team might want; the trace's caption says it comes from the routing-policy demo; the secondary action is "Routing policy concepts". Page type, measure and actions are unchanged.
+- **"The lab" on a public page.** The model-aliases README, synced into its walkthrough, said "the lab saw". Fixed in the README: "in a recorded run on these pins". A test in `copy-rules.test.mjs` fails on "the lab" in any demo README or production notes, docs page, template or component.
+- **The burst overview left out the header caveat.** Fixed: it says the provider stand-in sets `x-inference-pod` itself, that a real provider would not, and links to the production notes on it.
+- Re-checked the landing at 360px and 1280px, light and dark, and the two changed pages: no overflow.

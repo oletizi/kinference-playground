@@ -150,8 +150,8 @@ Each step prints a line such as `[pass] step 1: expected alias-x; got alias-x ..
   cannot tell from the response which alias matched. The finding is reported and never
   scored: the step passes or fails on where the request went.
 - **The shared alias's split is not load spreading.** Step 3 passes on either declaring
-  worker set, and one request says nothing about how requests split. On the pinned
-  stack, at idle, the lab saw every `chat-shared` request go to `alias-y`. For the first
+  worker set, and one request says nothing about how requests split. In a recorded run
+  on these pins, at idle, every `chat-shared` request went to `alias-y`. For the first
   of them Kinference reported: "tokenize failed; picking on load alone", for worker set
   `alias-y`. Kinference had resolved `chat-shared` to `sim-alias-x` for the pick and
   asked `alias-y` to tokenize the prompt under that name, which `alias-y` does not
