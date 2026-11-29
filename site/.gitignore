@@ -3,8 +3,8 @@ dist/
 # generated types
 .astro/
 
-# sync-docs output: generated from demos/routing-policy/ (README.md,
-# PRODUCTION-NOTES.md, policies/example-policy.yaml), base/pins.env and the templates in
+# sync-docs output: generated from each demo's README.md and PRODUCTION-NOTES.md,
+# routing-policy's policies/example-policy.yaml, base/pins.env and the templates in
 # src/templates/ by scripts/sync-docs.mjs (prebuild/predev hook), so they are
 # build artifacts, not source. overview.md in the same dir stays tracked.
 src/content/docs/demos/*/walkthrough.md

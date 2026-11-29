@@ -1,5 +1,5 @@
 ---
-title: Concepts
+title: 'Routing policy: concepts'
 description: How a Kinference routing policy decides where a request goes, shown with the demo's example policy.
 ---
 

@@ -10,9 +10,10 @@ function yamlScalar(value) {
 	return /^[A-Za-z0-9][A-Za-z0-9 ,.()'-]*$/.test(value) ? value : JSON.stringify(value);
 }
 
-function frontmatter(title, description) {
+function frontmatter(title, description, next) {
 	const lines = ['---', `title: ${yamlScalar(title)}`];
 	if (description) lines.push(`description: ${yamlScalar(description)}`);
+	if (next) lines.push(`next: ${yamlScalar(next)}`);
 	lines.push('---', '', '');
 	return lines.join('\n');
 }
@@ -68,7 +69,7 @@ function destinationSpan(src, node) {
  * transformDoc: a demo doc as a Starlight page. It works on the parsed Markdown,
  * so code (fenced, indented or inline) is never touched:
  * - drops the H1 (Starlight renders the title from frontmatter); a doc with no H1 fails;
- * - prepends frontmatter;
+ * - prepends frontmatter (with `next`, the label of the page after it, when given);
  * - rewrites relative link targets, inline or reference-style: a repo doc that
  *   has a site page (any demo's, keyed by repo path in siteUrlByRepoPath)
  *   becomes that page (anchor kept), any other repo path a GitHub URL. External, site-absolute and anchor-only links are left alone;
@@ -76,7 +77,7 @@ function destinationSpan(src, node) {
  *   cannot rewrite.
  * Line endings are normalized to \n. Everything else stays exactly as written.
  */
-export function transformDoc(markdown, { slug, title, description, siteUrlByRepoPath, ghBase }) {
+export function transformDoc(markdown, { slug, title, description, next, siteUrlByRepoPath, ghBase }) {
 	const src = markdown.replace(/\r\n?/g, '\n');
 	const edits = [];
 	let h1 = null;
@@ -103,7 +104,7 @@ export function transformDoc(markdown, { slug, title, description, siteUrlByRepo
 	kept.sort((a, b) => b.start - a.start);
 	let body = src;
 	for (const e of kept) body = body.slice(0, e.start) + e.text + body.slice(e.end);
-	return frontmatter(title, description) + body.replace(/^\n+/, '');
+	return frontmatter(title, description, next) + body.replace(/^\n+/, '');
 }
 
 /**

@@ -1,5 +1,5 @@
 ---
-title: Reference
+title: 'Routing policy: reference'
 description: The routing-policy demo's commands, its settings and the versions it pins.
 ---
 

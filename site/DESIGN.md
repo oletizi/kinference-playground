@@ -7,6 +7,7 @@ How the kinference-playground docs site looks, and why. Read this before you cha
 - **Subject:** Kinference deciding where an inference request goes under a routing policy. The demo runs two simulated model copies and a provider stand-in, and the example policy's rule works in stages: `consider` the local copies, `exclude` the busy ones (`avoid-busy-replicas`), `select` by `PredictedTTFT`, and `Reject` when nothing is left.
 - **Audience:** platform engineers evaluating Kinference. They read long technical pages and type the commands.
 - **Primary job:** get the reader into the walkthrough with a correct picture of what the policy does.
+- **Since Pass 5, five demos.** Each is one use case on the same cluster (routing policy, burst to a provider, model aliases, batch work where there is room, a smaller model for small requests). The landing page lets a reader pick the one closest to their need; the trace stays the routing-policy signature.
 
 ## Token plan
 
@@ -41,7 +42,7 @@ The landing page is left-aligned, one column, at the same measure as the docs.
 +-------------------------------------------------------------+
 | Runnable demos for Kinference routing policies.             |
 | One plain sentence: what you run and what you see.          |
-| [Start the walkthrough]  [How the policy works]             |
+| [Choose a demo]  [See how the policy works]                 |
 |                                                             |
 |  request   tenant: research                                 |
 |     |                                                       |
@@ -53,7 +54,12 @@ The landing page is left-aligned, one column, at the same measure as the docs.
 |  caption: busy-copies step 2, from the walkthrough          |
 |                                                             |
 |  Demos                                                      |
-|  Routing policy   one line          Overview  Walkthrough   |
+|  One line: each demo is one use case on the same cluster.   |
+|  Routing policy                                             |
+|  one hook line                                              |
+|  Overview  Walkthrough                                      |
+|  ---------------------------------------------------------  |
+|  Burst to a provider ... (one row per directory in demos/)  |
 +-------------------------------------------------------------+
 ```
 
@@ -122,3 +128,23 @@ Full-page screenshots of Overview, Concepts and Reference at 360px and 1280px, i
 
 - **The blog post's listing label is not the playground's.** Outside the post it means nothing. The site, the README, the scenario output and the file now say "the example policy", in `policies/example-policy.yaml`. `test/no_blog_label.bats` fails if the label comes back. Re-checked every page at 360px and 1280px, in light and dark: no overflow, and no page shows the blog post's listing label.
 - **Not fixed here: the Walkthrough is the README's own wording.** It says "PRODUCTION-NOTES.md lists…". The README is the source of truth for the walkthrough, so changing that wording is a README change for a separate decision, not a site change.
+### Pass 5: one page group per demo
+
+Four new demos joined routing policy: burst to a provider, model aliases, batch work where there is room, and a smaller model for small requests. Each has a sidebar group, a hand-written overview, a walkthrough synced from its README, production notes where the demo has them, and a landing row.
+
+The plan, reviewed against this record before building:
+
+- **Rows, not cards.** Each new demo is one more row in the existing list: its name, one hook line, then Overview and Walkthrough. No icons, tags, numbering or status badges. The demos are not a sequence, so they are not numbered.
+- **Hooks name the use case, not the mechanism.** A newcomer should be able to pick a row from its first line. Each hook says what happens to a request in plain words, and says no more than the demo shows. The smaller-model hook says the lower cost is only assumed.
+- **Amber stays the trace's alone.** Nothing on the new rows or pages uses it.
+- **Overviews follow routing policy's.** The same caution and note, then what you'll see, what you need and where to go next. The smaller-model overview adds "What it does not show", from the README's limits. Overviews for demos without their own production notes point to the shared ones.
+
+Screenshots of the landing page and each new demo's overview, walkthrough and (for burst to a provider) production notes, plus routing policy's overview and concepts, at 360px and 1280px, in light and dark. No page scrolls sideways at 360px.
+
+- **Every page was called Overview or Walkthrough.** With five demos that gave five identical browser tabs and search results, and on phones, where the sidebar is hidden, a heading that did not say which demo it was. Fixed: each page title starts with its demo's name ("Burst to a provider: walkthrough"). The sidebar items keep their short labels.
+- **Previous and next crossed demos with no warning.** The smaller model's overview said "Previous: Walkthrough", meaning the batch demo's. Fixed: a demo's last page names the next demo's overview, and each overview names the page before it with its demo, for example "Previous: Batch work where there is room: walkthrough". A test keeps the labels in step with the demo order.
+- **The hero led only to routing policy.** Both actions went to routing-policy pages, and the demo list sits below the trace, under the fold on phones. Fixed: the primary action is "Choose a demo", which jumps to the list; the heading clears the fixed header.
+- **"such as chat" read as a typo.** The hook is plain text, so the alias had no code styling. Fixed: it is quoted.
+- **A walkthrough's links to the routing-policy README went to GitHub.** Fixed: a link to any demo's README or PRODUCTION-NOTES now lands on that demo's page on the site, anchor kept. The link check passes on every one.
+- **Not fixed here: long group names wrap in the sidebar.** "Batch work where there is room" and "A smaller model for small requests" take two lines at 1280px. They read clearly, and shortening them would make them less plain.
+- **Not fixed here: README wording on the site.** The model-aliases walkthrough says "the lab saw" in its shared-alias note. The README is the source of truth for the walkthrough, so changing that wording is a README change, as in Pass 4.

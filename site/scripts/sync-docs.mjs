@@ -9,7 +9,9 @@
  *   base/pins.env       -> the version table in reference.md
  *   policies/example-policy.yaml -> the policy in concepts.md
  * A link from one demo's doc to any demo's README or PRODUCTION-NOTES becomes a
- * link to that page on the site. Generated pages are git-ignored. Runs as the
+ * link to that page on the site. Each page title starts with the demo's title,
+ * and a demo's last page names the next demo's overview as the page after it.
+ * Generated pages are git-ignored. Runs as the
  * predev/prebuild npm hooks.
  * SYNC_DEMOS_DIR overrides the demos directory, SYNC_BASE_DIR the base
  * directory and SYNC_OUT_DIR the output directory (used by the tests).
@@ -41,7 +43,7 @@ function docsFor(demo) {
 			src: 'README.md',
 			dest: 'walkthrough.md',
 			page: 'walkthrough',
-			title: 'Walkthrough',
+			title: `${demo.title}: walkthrough`,
 			description: `Every step of the ${demo.slug} demo, from setting up the cluster to cleaning up.`,
 			source: read(join(demosDir, demo.slug, 'README.md')),
 		},
@@ -59,7 +61,7 @@ function docsFor(demo) {
 			src: 'PRODUCTION-NOTES.md',
 			dest: 'production-notes.md',
 			page: 'production-notes',
-			title: 'Production notes',
+			title: `${demo.title}: production notes`,
 			description: demo.notes,
 			source: read(notesPath),
 		});
@@ -93,6 +95,10 @@ function main() {
 			docs.map((d) => [`demos/${demo.slug}/${d.src}`, `/demos/${demo.slug}/${d.page}/`]),
 		),
 	);
+	plan.forEach(({ docs }, i) => {
+		// The last page of a demo's group leads to the next demo's overview; say so.
+		if (i + 1 < plan.length) docs[docs.length - 1].next = `${plan[i + 1].demo.title}: overview`;
+	});
 	for (const { demo, docs } of plan) {
 		const outDir = join(outRoot, demo.slug);
 		mkdirSync(outDir, { recursive: true });

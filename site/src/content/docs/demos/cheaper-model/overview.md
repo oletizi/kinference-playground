@@ -1,5 +1,6 @@
 ---
-title: Overview
+title: 'A smaller model for small requests: overview'
+prev: 'Batch work where there is room: walkthrough'
 description: What the cheaper-model demo shows, what it does not, what you need to run it, and where to start.
 ---
 

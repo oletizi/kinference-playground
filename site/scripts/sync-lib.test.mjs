@@ -95,6 +95,11 @@ test("rewrites a link to another demo's doc to that demo's page", () => {
 	assert.ok(out.includes('[pins](/demos/routing-policy/walkthrough/#pinned-versions)'), out);
 });
 
+test('adds a next label to the frontmatter when given', () => {
+	const out = transformDoc('# T\n\nBody.\n', { ...opts, next: 'Model aliases: overview' });
+	assert.ok(out.includes('\nnext: "Model aliases: overview"\n---\n'), out);
+});
+
 test('a relative link in raw HTML fails naming it', () => {
 	assert.throws(() => transformDoc('# T\n\n<a href="PRODUCTION-NOTES.md">notes</a>\n', opts), /PRODUCTION-NOTES\.md/);
 });
@@ -188,8 +193,25 @@ test('sync generates a walkthrough per demo', () => {
 	for (const slug of demoDirs()) {
 		const walkthrough = join(out, slug, 'walkthrough.md');
 		assert.ok(existsSync(walkthrough), `no walkthrough for ${slug}`);
-		assert.ok(readFileSync(walkthrough, 'utf8').startsWith('---\ntitle: Walkthrough\n'), walkthrough);
+		assert.match(readFileSync(walkthrough, 'utf8'), /^---\ntitle: "[^"]+: walkthrough"\n/, walkthrough);
 		const notes = existsSync(join(repoRoot, 'demos', slug, 'PRODUCTION-NOTES.md'));
 		assert.equal(existsSync(join(out, slug, 'production-notes.md')), notes, `${slug} production notes`);
 	}
+});
+
+test("each demo's title names its sidebar group, landing row and pages", async () => {
+	const { DEMOS } = await import('./demos.mjs');
+	const config = readFileSync(join(here, '..', 'astro.config.mjs'), 'utf8');
+	const routes = readFileSync(join(here, '..', 'src', 'components', 'DemoRoutes.astro'), 'utf8');
+	DEMOS.forEach((demo, i) => {
+		assert.ok(config.includes(`label: '${demo.title}'`), `no sidebar group "${demo.title}"`);
+		assert.ok(routes.includes(`title: '${demo.title}'`), `no landing row "${demo.title}"`);
+		const overview = readFileSync(join(here, '..', 'src', 'content', 'docs', 'demos', demo.slug, 'overview.md'), 'utf8');
+		assert.ok(overview.includes(`\ntitle: '${demo.title}: overview'\n`), `${demo.slug} overview title`);
+		if (i > 0) {
+			const before = DEMOS[i - 1];
+			const last = before.notes ? 'production notes' : 'walkthrough';
+			assert.ok(overview.includes(`\nprev: '${before.title}: ${last}'\n`), `${demo.slug} overview prev label`);
+		}
+	});
 });

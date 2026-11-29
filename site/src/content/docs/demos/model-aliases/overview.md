@@ -1,5 +1,6 @@
 ---
-title: Overview
+title: 'Model aliases: overview'
+prev: 'Burst to a provider: production notes'
 description: What the model-aliases demo shows, what you need to run it, and where to start.
 ---
 

@@ -30,36 +30,46 @@ export default defineConfig({
 			],
 			// One group per demo, in the landing page's order; a new demo adds a group
 			// (test/site_config.bats checks every directory under demos/ has one).
+			// Page titles start with the demo's title, so the items carry short labels.
 			sidebar: [
 				{
 					label: 'Routing policy',
 					items: [
-						'demos/routing-policy/overview',
-						'demos/routing-policy/concepts',
-						'demos/routing-policy/walkthrough',
-						'demos/routing-policy/reference',
-						'demos/routing-policy/production-notes',
+						{ label: 'Overview', slug: 'demos/routing-policy/overview' },
+						{ label: 'Concepts', slug: 'demos/routing-policy/concepts' },
+						{ label: 'Walkthrough', slug: 'demos/routing-policy/walkthrough' },
+						{ label: 'Reference', slug: 'demos/routing-policy/reference' },
+						{ label: 'Production notes', slug: 'demos/routing-policy/production-notes' },
 					],
 				},
 				{
 					label: 'Burst to a provider',
 					items: [
-						'demos/provider-burst/overview',
-						'demos/provider-burst/walkthrough',
-						'demos/provider-burst/production-notes',
+						{ label: 'Overview', slug: 'demos/provider-burst/overview' },
+						{ label: 'Walkthrough', slug: 'demos/provider-burst/walkthrough' },
+						{ label: 'Production notes', slug: 'demos/provider-burst/production-notes' },
 					],
 				},
 				{
 					label: 'Model aliases',
-					items: ['demos/model-aliases/overview', 'demos/model-aliases/walkthrough'],
+					items: [
+						{ label: 'Overview', slug: 'demos/model-aliases/overview' },
+						{ label: 'Walkthrough', slug: 'demos/model-aliases/walkthrough' },
+					],
 				},
 				{
 					label: 'Batch work where there is room',
-					items: ['demos/batch-headroom/overview', 'demos/batch-headroom/walkthrough'],
+					items: [
+						{ label: 'Overview', slug: 'demos/batch-headroom/overview' },
+						{ label: 'Walkthrough', slug: 'demos/batch-headroom/walkthrough' },
+					],
 				},
 				{
 					label: 'A smaller model for small requests',
-					items: ['demos/cheaper-model/overview', 'demos/cheaper-model/walkthrough'],
+					items: [
+						{ label: 'Overview', slug: 'demos/cheaper-model/overview' },
+						{ label: 'Walkthrough', slug: 'demos/cheaper-model/walkthrough' },
+					],
 				},
 			],
 		}),

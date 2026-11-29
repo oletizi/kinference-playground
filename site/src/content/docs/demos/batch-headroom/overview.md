@@ -1,5 +1,6 @@
 ---
-title: Overview
+title: 'Batch work where there is room: overview'
+prev: 'Model aliases: walkthrough'
 description: What the batch-headroom demo shows, what you need to run it, and where to start.
 ---
 
