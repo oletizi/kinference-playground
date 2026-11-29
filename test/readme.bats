@@ -87,3 +87,27 @@ ALIASES_DIR="$REPO_ROOT/demos/model-aliases"
   grep -qF 'routing-policy' "$readme" || return 1
   grep -qF 'fail closed' "$readme" || return 1
 }
+
+# site_blurb <demo>: the one-line hook the docs site's landing page gives <demo>
+# (the line after `blurb:` in DemoRoutes.astro, matched by its overview link).
+site_blurb() {
+  awk -v demo="$1" '
+    /blurb:/ { getline; b=$0; sub(/^[ \t]*/, "", b); sub(/,$/, "", b); gsub(/^\x27|\x27$/, "", b) }
+    index($0, "/demos/" demo "/overview/") { print b; exit }
+  ' "$REPO_ROOT/site/src/components/DemoRoutes.astro"
+}
+
+@test "top README lists every demo directory" {
+  local readme="$REPO_ROOT/README.md" dir name hook
+  for dir in "$REPO_ROOT"/demos/*/; do
+    name="$(basename "$dir")"
+    grep -qE "^\| \[$name\]\(demos/$name/\) \| .+ \|\$" "$readme" ||
+      { echo "README.md has no Demos table row for demos/$name/" >&2; return 1; }
+    hook="$(site_blurb "$name")"
+    [ -n "$hook" ] || { echo "no site hook found for $name in DemoRoutes.astro" >&2; return 1; }
+    grep -qF "| $hook |" "$readme" ||
+      { echo "README.md row for $name does not use the site's hook: $hook" >&2; return 1; }
+  done
+  grep -qF 'Run Kinference on one cluster and watch where each request goes' "$readme" ||
+    { echo "README.md intro does not match the site hero" >&2; return 1; }
+}

@@ -1,10 +1,10 @@
 # kinference-playground
 
-A working example of Kinference routing policy on Kubernetes with simulated model servers.
+Run Kinference on one cluster and watch where each request goes.
 
 The playground gives you a Kubernetes cluster with simulated model servers
-(llm-d-inference-sim), Kinference, an example routing policy, a policy check, and canned
-test load that prints the policy's effects.
+(llm-d-inference-sim), Kinference, and a set of demos. Each demo is one use case: it brings an example
+routing policy, a policy check, and canned test load that prints where each request went.
 
 > **This is a teaching demo, not a deployment blueprint.** It takes deliberate shortcuts
 > to keep the mechanics legible. Do not run this configuration in a real environment.
@@ -15,13 +15,13 @@ performance figure.
 
 ## Demos
 
-| Demo | What it shows |
+| Demo | Use case |
 |------|---------------|
-| [routing-policy](demos/routing-policy/) | An example Kinference routing policy, checked and exercised with canned test load. |
-| [provider-burst](demos/provider-burst/) | Local copies first, burst to a provider stand-in when every copy is busy, and fail closed for a tenant that must stay local. |
-| [model-aliases](demos/model-aliases/) | Stable model names: a request by an alias, by the upstream name, by an alias two worker sets share, and for a model nobody serves. |
-| [batch-headroom](demos/batch-headroom/) | Batch work runs only on a copy with room to spare and is refused when no copy has room, while interactive work is still served locally. |
-| [cheaper-model](demos/cheaper-model/) | A smaller model for small requests, and a latency budget on simulated predictions that serves a request within budget or refuses it. |
+| [routing-policy](demos/routing-policy/) | The example policy keeps the research tenant on local model copies, skips a busy copy, and refuses the request when no copy is left. |
+| [provider-burst](demos/provider-burst/) | Requests are served on your own model copies and burst to an outside provider only when every copy is busy, while a tenant that must stay on the cluster fails closed. |
+| [model-aliases](demos/model-aliases/) | Clients ask for a stable name such as “chat”, and with no policy attached Kinference serves it from a worker set that declares that name. |
+| [batch-headroom](demos/batch-headroom/) | Batch work goes only to a model copy with room to spare and is refused when no copy has room, while interactive requests are still served. |
+| [cheaper-model](demos/cheaper-model/) | Small requests go to a smaller model, and a latency budget picks a model by predicted speed; that the smaller model costs less is only assumed. |
 
 ## Running a demo
 
