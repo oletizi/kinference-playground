@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # busy-copies: how the example policy's avoid-busy-replicas exclusion changes where a
-# research request goes. Run it with: just run busy-copies
+# research request goes. Run it with: just demo routing-policy run busy-copies
 #
 #   1. Both copies idle: a research request is served locally.
 #   2. The copy that served request 1 is made busy (queue above 2): the next

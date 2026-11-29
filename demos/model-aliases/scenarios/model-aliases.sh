@@ -3,7 +3,7 @@
 # the shared cluster by this demo's additions: alias-x serves sim-alias-x
 # under the aliases chat and chat-shared, and alias-y serves sim-alias-y
 # under chat-shared. No policy is attached to the pool, so Kinference does
-# basic model routing, aliases included. Run it with: just run model-aliases
+# basic model routing, aliases included. Run it with: just demo model-aliases run model-aliases
 #
 #   1. A request by the alias chat is served by alias-x, the one worker set
 #      that declares it.

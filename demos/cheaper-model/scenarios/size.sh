@@ -4,7 +4,7 @@
 # max_tokens under 50) is served by the small model, sim-model-small
 # (small-a, this demo's addition); any other cheap-app request keeps the
 # model it asked for, sim-model, on a standard copy (copy-a or copy-b).
-# Every request asks for sim-model. Run it with: just run size
+# Every request asks for sim-model. Run it with: just demo cheaper-model run size
 #
 #   1. "size check one", max_tokens 3: small-a.
 #   2. A 110-word prompt, max_tokens 3: a standard copy (input over).

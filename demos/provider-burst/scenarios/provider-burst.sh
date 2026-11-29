@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # provider-burst: local copies first, the provider stand-in when every local
 # copy is busy, and fail closed for a tenant that may not use the provider.
-# Run it with: just run provider-burst
+# Run it with: just demo provider-burst run provider-burst
 #
 #   1. Both copies idle: a burst-app request is served by a local copy.
 #   2. Both copies busy (queue above 2): a burst-app request is served by the

@@ -161,7 +161,7 @@ scn_check_name() {
     names+="${names:+ }$n"
   done
   [ -n "$names" ] || die "$dir/scenarios holds no scenario scripts"
-  die "unknown scenario '$want'; the scenarios are: $names (just run <scenario>)"
+  die "unknown scenario '$want'; the scenarios are: $names (just demo $(basename "$(cd "$dir" && pwd)") run <scenario>)"
 }
 
 scn_require_additions() {

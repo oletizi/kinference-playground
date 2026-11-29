@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sourced by each scenario script (just run <scenario>); do not execute.
+# Sourced by each scenario script (just demo routing-policy run <scenario>); do not execute.
 # Loads the libraries, enters the demo directory, loads config.local.env and
 # pins.env, and checks the kube-context argument. The demo directory is this
 # directory's parent; config.local.env is at the playground root and pins.env
@@ -42,4 +42,4 @@ config_load "$_SCN_CONFIG_DIR"
 source "$_SCN_PINS_DIR/pins.env"
 
 SCN_CTX="${1:-}"
-[ -n "$SCN_CTX" ] || die "usage: $(basename "$0") <kube-context> (run it with: just run <scenario>)"
+[ -n "$SCN_CTX" ] || die "usage: $(basename "$0") <kube-context> (run it with: just demo $(basename "$(dirname "$_SCN_SCRIPTS")") run <scenario>)"

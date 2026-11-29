@@ -2,7 +2,7 @@
 # batch-headroom: batch work runs only on a local copy with room to spare and
 # is refused when no copy has room, while interactive work is still served
 # locally. Batch work is marked by tenant (batch-jobs), never by qos.
-# Run it with: just run batch-headroom
+# Run it with: just demo batch-headroom run batch-headroom
 #
 #   1. copy-a over the limit (more than 2 queued prompts), copy-b with room:
 #      a batch-jobs request is served by copy-b.

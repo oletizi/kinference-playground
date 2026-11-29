@@ -5,7 +5,7 @@
 # addition); a candidate whose predicted time to first token is over 404 ms
 # is dropped, the lowest prediction left is served, and the request is
 # refused when nothing is left (onEmpty: Reject). Every request asks for
-# sim-model. Run it with: just run budget
+# sim-model. Run it with: just demo cheaper-model run budget
 #
 #   1. copy-a and copy-b held busy, small-a idle: small-a, the only
 #      candidate within budget, serves the request.
