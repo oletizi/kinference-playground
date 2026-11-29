@@ -3,8 +3,8 @@ load helpers
 # The scenarios refuse to run unless the policy in effect has the spec hash
 # pinned for the shipped file, and the pins are the hashes of the files as
 # kubectl reads them offline. The API server fills in defaults the offline
-# read does not: on Kinference 0.1.0-alpha.8 the InferencePolicy CRD defaults
-# a rule's route.onEmpty to Reject. A rule that leaves onEmpty out is
+# read does not: the pinned InferencePolicy CRD defaults a rule's
+# route.onEmpty to Reject. A rule that leaves onEmpty out is
 # therefore stored with it, the live spec hash differs from the pin, and the
 # scenario refuses the shipped policy itself. So every shipped policy states
 # onEmpty in every rule. (The mistakes/ files are never pinned.)

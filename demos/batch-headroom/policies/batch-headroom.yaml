@@ -13,10 +13,6 @@
 # matches this file. Requests no rule matches are served locally
 # (unmatched: ServeLocal).
 #
-# QoS in Kinference 0.1.0-alpha.8 is one setting for the whole deployment
-# (the chart's extension.qos value), not a per-request field, so this policy
-# does not match on qos.
-#
 # The namespace is left out on purpose: the playground applies the policy in
 # NAMESPACE from config.local.env, next to the pool it is attached to.
 apiVersion: kinference.buoyant.io/v1alpha1
