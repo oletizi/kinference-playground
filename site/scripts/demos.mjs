@@ -26,5 +26,5 @@ export const DEMOS = [
 	},
 	{ slug: 'model-aliases', title: 'Model aliases', templates: false, notes: null },
 	{ slug: 'batch-headroom', title: 'Batch work where there is room', templates: false, notes: null },
-	{ slug: 'cheaper-model', title: 'A smaller model for small requests', templates: false, notes: null },
+	{ slug: 'cheaper-model', title: 'Simple prompts to a less expensive model', templates: false, notes: null },
 ];

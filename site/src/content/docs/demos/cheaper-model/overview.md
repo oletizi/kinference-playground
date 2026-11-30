@@ -1,5 +1,5 @@
 ---
-title: 'A smaller model for small requests: overview'
+title: 'Simple prompts to a less expensive model: overview'
 prev: 'Batch work where there is room: walkthrough'
 description: What the cheaper-model demo shows, what it does not, what you need to run it, and where to start.
 ---
@@ -15,29 +15,41 @@ routing-policy demo's [production notes](/demos/routing-policy/production-notes/
 This demo and its documentation were built with [Claude Code](https://claude.com/claude-code), Anthropic's agentic coding tool.
 :::
 
-Kinference is an inference control plane for Kubernetes and vLLM. A platform team that
-serves a standard model may want small requests answered by a smaller model instead. This
-demo shows a Kinference policy for that: a request goes to the smaller model when it fits
-within that model's limits, and any other request keeps the model it asked for.
+Kinference is an inference control plane for Kubernetes and vLLM. Buoyant's example on
+[kinference.ai](https://kinference.ai/), "Send the simple prompts to less expensive
+models", is a policy rule that matches simple prompts asking for an expensive model,
+considers a less expensive model next to it, and lets Kinference pick the copy with the
+lowest predicted time to first token. This demo runs a policy of that shape.
 
 ## What you'll see
 
 The demo adds one simulated model server, `small-a`, serving `sim-model-small`, next to the
-two standard copies, `copy-a` and `copy-b`. Every request asks for the standard model.
+two standard copies, `copy-a` and `copy-b`, serving `sim-model`. Every request asks for
+`sim-model`. `small-a` uses its own routing profile, configured so that Kinference
+predicts it answers its first token sooner.
 
-A request with a prompt under 100 input tokens and `max_tokens` under 50 is served by the
-small model. Any other request keeps the standard model. Six requests, on either side of
-the two bounds, show it.
+Three requests show it:
+
+1. A short request from tenant `cheap-app` matches the rule and is served by the cheaper
+   model.
+2. A five-turn `cheap-app` conversation matches the rule and is served by the cheaper
+   model too.
+3. The same kind of conversation from another tenant matches no rule and keeps the model
+   it asked for.
+
+Next to each request the report shows every candidate's predicted time to first token,
+as Kinference recorded it.
 
 ## What it does not show
 
-- **That the small model costs less.** "Less expensive" is an illustrative assumption. Two
-  simulator model names, one called small, establish neither real cost nor equal answer
-  quality.
-- **That a small request is a simple one.** Request size is the chosen rule. It stands in
-  for "simple prompts" and is not evidence that a prompt suits the small model.
-- **The exact input bound.** The input bound is tested with a margin of about 15 tokens
-  either side of 100, not at 99 and 100.
+- **That the cheaper model costs less or answers as well.** "Cheaper" and "less
+  expensive" are illustrative labels: two simulator model names and two routing profiles
+  establish neither real cost nor answer quality.
+- **Which prompts are simple.** Buoyant's example matches prompts by complexity. This
+  demo matches a tenant in its place. The tenant match stands in for identifying a simple
+  prompt.
+- **Real timings.** The profiles' numbers are configured, simulated values, not
+  performance figures.
 
 ## What you need
 
@@ -47,7 +59,7 @@ the two bounds, show it.
   options, the tools and the room a VM takes.
 - **Room for one more simulator.** `additions-install` adds `small-a`, and
   `additions-remove` takes it away again.
-- **The size policy applied.** Applying it replaces whichever policy the pool had.
+- **The cheaper-model policy applied.** Applying it replaces whichever policy the pool had.
 
 ## Where to go next
 

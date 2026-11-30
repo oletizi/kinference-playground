@@ -12,6 +12,34 @@ config:
     # counts any tenant not listed here as "default", so every tenant a demo
     # sends is listed: these values are shared by every demo.
     tenant_labels: [research, burst-app, burst-restricted, alias-app, batch-jobs, batch-interactive, cheap-app]
+  # One more routing profile, for the cheaper-model demo's small-a
+  # (demos/cheaper-model/additions/). Helm merges this map with the chart's
+  # profiles.default, which stays as the chart ships it, so every other
+  # worker set predicts as before. smaller-model copies the chart's default
+  # predictor and picker, with base_ms and the per-token prefill coefficient
+  # (attention_uncached_token_ms) halved, so it predicts an earlier first
+  # token than the default profile for the same prompt. These are configured,
+  # simulated values, not performance figures.
+  profiles:
+    smaller-model:
+      predictor:
+        base_ms: 200.0
+        queue_ms_per_entry: 0.2
+        attention_uncached_token_ms: 0.071875
+        attention_uncached_per_every_token_ms: 0.0001171875
+        cache_pressure_penalty_ms: 0.0
+        q_running_penalty_peak_ms: 0
+        forward_pass_ms: 5
+        expected_overlap_alpha: 1.0
+      picker:
+        top_k_min: 1
+        top_k_fraction: 0.0
+        inflight_tracking: true
+        replication_threshold_pct: 10
+        replication_warm_target: 2
+        tie_tolerance_ms: 0
+      tokenize:
+        mode: render
 # JSON logs, with Kinference's per-request observation events (debug level);
 # the rest of the log level is the chart's default.
 logLevel: "kinference=info,kinference::observation=debug,dynamo_kv_router::indexer::radix_tree=error,dynamo_kv_router=warn"

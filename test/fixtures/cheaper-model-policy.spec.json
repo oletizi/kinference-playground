@@ -1,0 +1,1 @@
+{"rules":[{"matches":[{"model":"sim-model","tenant":"cheap-app"}],"name":"simple-consider-cheaper","route":{"consider":[{"backends":{"type":"Local"},"models":{"names":["sim-model-small","sim-model"]}}],"onEmpty":"Reject","select":[{"minimize":"PredictedTTFT","type":"Local"}]}}],"unmatched":"ServeLocal"}

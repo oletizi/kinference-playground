@@ -65,7 +65,7 @@ export default defineConfig({
 					],
 				},
 				{
-					label: 'A smaller model for small requests',
+					label: 'Simple prompts to a less expensive model',
 					items: [
 						{ label: 'Overview', slug: 'demos/cheaper-model/overview' },
 						{ label: 'Walkthrough', slug: 'demos/cheaper-model/walkthrough' },

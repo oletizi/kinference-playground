@@ -87,21 +87,27 @@ test('no public page, demo doc, test or design note names the private research s
 	}
 });
 
-// The cheaper-model demo has one scenario, size. Its overview and its landing
-// row describe that scenario only: no latency budget, nothing held back. The
-// walkthrough is synced from the demo README, which test/cheaper_model.bats
-// checks.
-test('the cheaper-model pages describe the size scenario only', () => {
+// The cheaper-model demo has one scenario, simple-prompts, in the shape of
+// Buoyant's "send the simple prompts to less expensive models". Its overview
+// and its landing row describe that scenario only: no size rule, no latency
+// budget, nothing about caching or tokenizing. The walkthrough is synced from
+// the demo README, which test/cheaper_model.bats checks.
+test('the cheaper-model pages describe the simple-prompts scenario only', () => {
 	const overview = readFileSync(join(docsDir, 'demos', 'cheaper-model', 'overview.md'), 'utf8').replace(/\s+/g, ' ');
-	assert.ok(!/budget/i.test(overview), 'the overview still mentions a budget');
-	assert.ok(!/held back/i.test(overview), 'the overview still says something is held back');
-	assert.ok(overview.includes('under 100 input tokens'), 'the overview does not describe the size rule');
+	for (const word of [/budget/i, /held back/i, /under 100 input tokens/i, /warm/i, /tokeniz/i, /\byet\b/i]) {
+		assert.ok(!word.test(overview), `the overview mentions ${word}`);
+	}
+	assert.ok(overview.includes('lowest predicted time to first token'), 'the overview does not describe the selection');
+	assert.ok(overview.includes('The tenant match stands in for identifying a simple prompt.'), 'the overview does not name the stand-in');
+	assert.ok(overview.includes('illustrative labels'), 'the overview does not label cost as illustrative');
 	const routes = readFileSync(join(siteRoot, 'src', 'components', 'DemoRoutes.astro'), 'utf8');
-	const row = routes.slice(routes.indexOf("title: 'A smaller model for small requests'"));
+	const row = routes.slice(routes.indexOf("title: 'Simple prompts to a less expensive model'"));
+	assert.ok(row.length < routes.length, 'the landing has no row for the cheaper-model demo');
 	const blurb = row.slice(0, row.indexOf('links:'));
-	assert.ok(!/budget/i.test(blurb), 'the landing row for cheaper-model still mentions a budget');
-	assert.ok(!/held back/i.test(blurb), 'the landing row for cheaper-model still says something is held back');
-	assert.ok(/smaller model/i.test(blurb), 'the landing row for cheaper-model does not name the smaller model');
+	for (const word of [/budget/i, /held back/i, /fits within/i, /limits/i]) {
+		assert.ok(!word.test(blurb), `the landing row for cheaper-model mentions ${word}`);
+	}
+	assert.ok(/predicted time to first token/i.test(blurb), 'the landing row does not say how the cheaper model is chosen');
 });
 
 // Kinference is alpha software: the site's own pages make no claims about what

@@ -100,6 +100,20 @@ s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(64); time.sleep(60)' "$GW_PORT
   assert_log "curl POST http://127\.0\.0\.1:$GW_PORT/v1/chat/completions rid=kpg-[^ ]*-step-2 tenant=research "
 }
 
+@test "send: a .messages.json prompt file is sent as the request's messages, turn for turn" {
+  answer_file POST "$GW" "$TRACES/gw-copy-b.body" "$TRACES/gw-copy-b.headers"
+  printf '[{"role":"user","content":"one two"},{"role":"assistant","content":"three"},{"role":"user","content":"four"}]\n' \
+    > "$WORK/turns.messages.json"
+  scn "$RUNNER; gw_open ctx-a; send step-4 research '$WORK/turns.messages.json'"
+  assert_status 0 || return 1
+  assert_eq '{"model":"sim-model","messages":[{"role":"user","content":"one two"},{"role":"assistant","content":"three"},{"role":"user","content":"four"}],"max_tokens":3,"stream":true}' \
+    "$(grep -F 'rid=kpg-' "$STUB_CALL_LOG" | grep -F -- '-step-4 ' | sed 's/.* data=//' | jq -c .)" || return 1
+  printf '[{"role":"user"}]\n' > "$WORK/bad.messages.json"
+  scn "$RUNNER; gw_open ctx-a; send step-5 research '$WORK/bad.messages.json'"
+  assert_status 1 || return 1
+  assert_output_has "is not a JSON array of {role, content} turns"
+}
+
 @test "send: a 403 naming the rule is a refusal that reached no destination" {
   answer_file POST "$GW" "$TRACES/gw-refused.body" "$TRACES/gw-refused.headers"
   scn "$RUNNER; gw_open ctx-a; send step-3 research '$WORK/prompt.txt'"
