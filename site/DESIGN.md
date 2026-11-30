@@ -7,7 +7,7 @@ How the kinference-playground docs site looks, and why. Read this before you cha
 - **Subject:** Kinference deciding where an inference request goes under a routing policy. The demo runs two simulated model copies and a provider stand-in, and the example policy's rule works in stages: `consider` the local copies, `exclude` the busy ones (`avoid-busy-replicas`), `select` by `PredictedTTFT`, and `Reject` when nothing is left.
 - **Audience:** platform engineers evaluating Kinference. They read long technical pages and type the commands.
 - **Primary job:** get the reader into the walkthrough with a correct picture of what the policy does.
-- **Since Pass 5, five demos.** Each is one use case on the same cluster (routing policy, burst to a provider, model aliases, batch work where there is room, a smaller model for small requests). The landing page lets a reader pick the one closest to their need; the trace stays the routing-policy signature.
+- **Since Pass 5, five demos.** Each is one use case on the same cluster (routing policy, burst to a provider, model aliases, batch work where there is room, simple prompts to a less expensive model). The landing page lets a reader pick the one closest to their need; the trace stays the routing-policy signature.
 
 ## Token plan
 

@@ -1,17 +1,18 @@
-# Shared setup for the cheaper-model tests: the demo's size scenario and the
-# library pieces it adds (lib/scenario_cheaper.sh), run against the scenario
-# stubs. A cluster here behaves as a recorded run on the pinned stack did:
-# the demo's additions installed (small-a serving sim-model-small), the size
-# policy attached, and the decisions that run recorded.
+# Shared setup for the cheaper-model tests: the demo's simple-prompts
+# scenario and the library pieces it adds (lib/scenario_cheaper.sh), run
+# against the scenario stubs. A cluster here behaves as a run on the pinned
+# stack does: the demo's additions installed (small-a serving
+# sim-model-small), the cheaper-model policy attached, and the decisions and
+# predictions such a run records.
 load scenario_helpers
 
 DEMO_SRC="$REPO_ROOT/demos/cheaper-model"
-SIZE_SCRIPT="$DEMO_SRC/scenarios/size.sh"
+SCRIPT="$DEMO_SRC/scenarios/simple-prompts.sh"
 README="$DEMO_SRC/README.md"
 POOL_RES=inferencepools.kinference.buoyant.io
 POLICY_RES=inferencepolicies.kinference.buoyant.io
 IWS_RES=inferenceworkersets.kinference.buoyant.io
-SIZE_FIXTURE="$REPO_ROOT/test/fixtures/cheaper-model-size-policy.spec.json"
+POLICY_FIXTURE="$REPO_ROOT/test/fixtures/cheaper-model-policy.spec.json"
 POD_S=small-a-5ccd495b79-bt7ft
 IP_S=10.244.0.20
 # The clock and the "random" bytes come from test/stubs/fixed.
@@ -112,9 +113,10 @@ vllm:num_requests_running{model_name="m"} 0'
 }
 
 # Kinference's admin /metrics, built from these values (kpage writes them):
-# the queue means of copy-a, copy-b and small-a, and the rule matches
-# (small-requests, standard).
-QA=0 QB=0 QS=0 MS=0 MT=0
+# the queue means of copy-a, copy-b and small-a, the rule matches
+# (simple-consider-cheaper), the index's blocks, the picks, and each
+# simulator's kinference_predicted_ttft_ms count and sum.
+QA=0 QB=0 QS=0 MS=0 BLOCKS=0 PK=0 NA=0 NB=0 NS=0 TA=0 TB=0 TS=0
 
 # kpage <n>...: the n-th admin reads get the page for the values above; n
 # "default" is every read with no n-th answer.
@@ -123,8 +125,15 @@ kpage() {
   body="kinference_worker_queued_prompts_mean30s{model=\"sim-model\",worker=\"$IP_A:8000\"} $QA
 kinference_worker_queued_prompts_mean30s{model=\"sim-model\",worker=\"$IP_B:8000\"} $QB
 kinference_worker_queued_prompts_mean30s{model=\"sim-model-small\",worker=\"$IP_S:8000\"} $QS
-kinference_policy_rule_matches_total{rule=\"small-requests\"} $MS
-kinference_policy_rule_matches_total{rule=\"standard\"} $MT"
+kinference_policy_rule_matches_total{rule=\"simple-consider-cheaper\"} $MS
+kinference_index_blocks $BLOCKS
+kinference_picks_total{api=\"chat_completions\",outcome=\"ok\"} $PK
+kinference_predicted_ttft_ms_sum{model=\"sim-model\",worker=\"$IP_A:8000\"} $TA
+kinference_predicted_ttft_ms_count{model=\"sim-model\",worker=\"$IP_A:8000\"} $NA
+kinference_predicted_ttft_ms_sum{model=\"sim-model\",worker=\"$IP_B:8000\"} $TB
+kinference_predicted_ttft_ms_count{model=\"sim-model\",worker=\"$IP_B:8000\"} $NB
+kinference_predicted_ttft_ms_sum{model=\"sim-model-small\",worker=\"$IP_S:8000\"} $TS
+kinference_predicted_ttft_ms_count{model=\"sim-model-small\",worker=\"$IP_S:8000\"} $NS"
   for n in "$@"; do
     if [ "$n" = default ]; then answer GET 127.0.0.1:49001/metrics "$body"; else answer GET 127.0.0.1:49001/metrics "$body" "$n"; fi
   done
@@ -140,6 +149,17 @@ cheap_pods() {
   idle_sim_metrics
 }
 
+# resettable: each simulator sleeps and wakes, and reads awake after
+# (reset_caches); the index is empty (BLOCKS in the admin page).
+resettable() {
+  local p
+  for p in 41001 41002 41006; do
+    answer POST "127.0.0.1:$p/sleep" ""
+    answer POST "127.0.0.1:$p/wake_up" ""
+    answer GET "127.0.0.1:$p/is_sleeping" '{"is_sleeping":false}'
+  done
+}
+
 # assert_all_dead: no port-forward or held request outlived the scenario.
 assert_all_dead() {
   all_dead "$STUB_PF_PIDS" || return 1
@@ -150,31 +170,34 @@ assert_all_dead() {
 run_script() {
   run env PATH="$REPO_ROOT/test/stubs/fixed:$REPO_ROOT/test/stubs/scenario:/usr/bin:/bin" INSTALL_DEMO_DIR="$DEMO" \
     SCN_IDLE_TIMEOUT=0 SCN_BUSY_SETTLE_TIMEOUT=0 SCN_BELOW_SETTLE_TIMEOUT=0 SCN_PROVIDER_LOG_SECONDS=0 \
-    bash "$1" ctx-a
+    SCN_INDEX_REFRESH_SECONDS=0 bash "$1" ctx-a
 }
 
-# size_cluster: the size policy attached, every simulator idle on every
-# read, and the six requests served as in a recorded run: small-a for steps
-# 1, 4 and 6, a standard copy for steps 2, 3 and 5. Each step makes 14 admin
-# reads (three idle waits, the snapshots around the request, three idle
-# re-reads): reads 7 and 8 are step 1's snapshots.
-size_cluster() {
-  attached cheaper-model-size "$SIZE_FIXTURE"
+# Admin reads: read 1 is reset_caches' index check. Then each step makes 14
+# (three idle waits of two reads, the snapshots around the request, three
+# idle re-reads of two): step n's snapshots are reads 14n - 6 and 14n - 5.
+step_before() { echo $(( 14 * $1 - 6 )); }
+step_after() { echo $(( 14 * $1 - 5 )); }
+
+# simple_cluster: the cheaper-model policy attached, every simulator idle on
+# every read, caches resettable, and the three requests served and predicted
+# as a run on these pins does: small-a for steps 1 and 2 (the rule matched,
+# so all three simulators were candidates), a standard copy for step 3 (no
+# rule matched; only the copies were candidates).
+simple_cluster() {
+  attached cheaper-model "$POLICY_FIXTURE"
   installed
   cheap_pods
+  resettable
   kpage default
-  MS=1 kpage 8
+  PK=1 MS=1 NA=1 NB=1 NS=1 TA=401.2 TB=401.2 TS=200 kpage "$(step_after 1)"
+  PK=1 MS=1 NA=1 NB=1 NS=1 TA=458.3 TB=458.3 TS=200 kpage "$(step_after 2)"
+  PK=1 NA=1 NB=1 TA=458.3 TB=458.3 kpage "$(step_after 3)"
   gw_served 1 "$POD_S" sim-model-small
-  gw_served 2 "$POD_A" sim-model
+  gw_served 2 "$POD_S" sim-model-small
   gw_served 3 "$POD_A" sim-model
-  gw_served 4 "$POD_S" sim-model-small
-  gw_served 5 "$POD_B" sim-model
-  gw_served 6 "$POD_S" sim-model-small
 }
 
-SIZE1="required check: cheaper-model size step 1: a short prompt with max_tokens 3 is served by small-a (sim-model-small)"
-SIZE2="required check: cheaper-model size step 2: a 110-word prompt with max_tokens 3 keeps sim-model"
-SIZE3="required check: cheaper-model size step 3: a short prompt with max_tokens 200 keeps sim-model"
-SIZE4="required check: cheaper-model size step 4: max_tokens 49, under the bound of 50, is served by small-a"
-SIZE5="required check: cheaper-model size step 5: max_tokens 50, at the bound, keeps sim-model"
-SIZE6="required check: cheaper-model size step 6: an 80-word prompt with max_tokens 3 is served by small-a"
+STEP1="required check: cheaper-model simple-prompts step 1: a short cheap-app request for sim-model is served by small-a (sim-model-small)"
+STEP2="required check: cheaper-model simple-prompts step 2: a multi-turn cheap-app conversation for sim-model is served by small-a (sim-model-small)"
+STEP3="required check: cheaper-model simple-prompts step 3: the same kind of conversation from tenant research keeps sim-model on a standard copy"

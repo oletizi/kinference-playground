@@ -1,0 +1,43 @@
+# The cheaper-model demo's policy, in the shape of Buoyant's example "Send
+# the simple prompts to less expensive models". `just demo cheaper-model
+# listing` prints its spec.rules (scripts/print-listing.sh).
+#
+# A request from tenant cheap-app that asks for sim-model matches rule
+# simple-consider-cheaper. The rule considers both models, sim-model-small
+# (the simulator small-a) and sim-model (the copies copy-a and copy-b), and
+# selects the copy with the lowest predicted time to first token. small-a's
+# worker set uses the routing profile smaller-model (base/values/
+# kinference.yaml), configured so that its predictions are lower, so a
+# matching request goes to small-a. Requests no rule matches are served
+# locally with the model they asked for (unmatched: ServeLocal). The rule
+# states onEmpty: Reject, the value Kinference would fill in if it were left
+# out, so the policy in the cluster matches this file.
+#
+# The tenant match stands in for identifying a simple prompt: Buoyant's
+# example matches a tag that classifies the prompt. "Less expensive" is an
+# illustrative label: two simulator model names and two routing profiles
+# establish neither real cost nor answer quality. Tenants come from the
+# x-tenant header, which the client sets: configured behavior, not
+# authentication.
+#
+# The namespace is left out on purpose: the playground applies the policy in
+# NAMESPACE from config.local.env, next to the pool it is attached to.
+apiVersion: kinference.buoyant.io/v1alpha1
+kind: InferencePolicy
+metadata:
+  name: cheaper-model
+spec:
+  unmatched: ServeLocal
+  rules:
+    - name: simple-consider-cheaper
+      matches:
+        - model: sim-model
+          tenant: cheap-app
+      route:
+        consider:
+          - models: { names: [sim-model-small, sim-model] }
+            backends: { type: Local }
+        select:
+          - type: Local
+            minimize: PredictedTTFT
+        onEmpty: Reject
