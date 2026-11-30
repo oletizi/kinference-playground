@@ -201,7 +201,56 @@ Each step prints a line such as `[pass] step 1: expected ...; got ...`.
 
 ## Sample report
 
-SAMPLE-PENDING
+This sample is a recorded run on these pins: an acceptance run of the simple-prompts
+scenario, with `PROVIDER=existing` on a kind cluster made for it, which is why the context
+in its header is `kind-pg-accept`; with `lima` or `libvirt` the context is
+`kinference-playground`. It is one run; pod names and request IDs differ from run to
+run. Progress lines (starting with `[simple-prompts.sh]`) are trimmed where marked with
+`…`, except the cache clearing and the lines that send a step's request; every other
+line is as the scenario printed it.
+
+```text
+== scenario simple-prompts (context kind-pg-accept, namespace kinference-playground)
+Kinference 0.1.0-alpha.8. The model servers are simulators: every timing here is simulated, not a measurement of real inference.
+policy in effect: cheaper-model (spec sha256 d50b61d4444771742f7583ae74ff7ed667c87eb79e7f8a604e62ca66254debc8), attached=yes adopted=yes
+The cheaper-model policy (cheaper-model, spec sha256 d50b61d4444771742f7583ae74ff7ed667c87eb79e7f8a604e62ca66254debc8) is in effect: attached to pool inference-pool and adopted by Kinference
+…
+-- before the first step: clear every simulator's cache
+[simple-prompts.sh] reset_caches: 3 of 3 simulators awake after sleep and wake_up (copy-a copy-b small-a); Kinference index 0 block(s) (need 0): verified
+-- step 1: a short cheap-app prompt
+…
+[simple-prompts.sh] send simple-1: request kpg-1796011487-2b920c27-simple-1, HTTP 200, x-inference-pod 'small-a-db555f4fb-pmctx', destination small-a
+…
+  preconditions: caches reset=verified, copy-a idle before=settled, copy-b idle before=settled, small-a idle before=settled, copy-a idle after=settled, copy-b idle after=settled, small-a idle after=settled, pods unchanged=settled
+[pass] step 1: expected small-a (sim-model-small); got small-a (HTTP 200); per the policy: tenant cheap-app asked for sim-model, so simple-consider-cheaper matched: it considers sim-model-small and sim-model and selects the copy with the lowest predicted time to first token, and small-a's routing profile (smaller-model) predicts lower
+  rule matches (kinference_policy_rule_matches_total): {rule="simple-consider-cheaper"} +1 (a counter over all of Kinference's traffic; shown, not scored)
+  predicted time to first token (kinference_predicted_ttft_ms; shown, not scored): copy-a 401 ms, copy-b 401 ms, small-a 200 ms
+  response model field: names sim-model-small, the model small-a serves, not sim-model (a capability finding: reported, never scored)
+-- step 2: a five-turn cheap-app conversation
+…
+[simple-prompts.sh] send simple-2: request kpg-1796011514-27585eb4-simple-2, HTTP 200, x-inference-pod 'small-a-db555f4fb-pmctx', destination small-a
+…
+  preconditions: caches reset=verified, copy-a idle before=settled, copy-b idle before=settled, small-a idle before=settled, copy-a idle after=settled, copy-b idle after=settled, small-a idle after=settled, pods unchanged=settled
+[pass] step 2: expected small-a (sim-model-small); got small-a (HTTP 200); per the policy: tenant cheap-app asked for sim-model, so simple-consider-cheaper matched: it considers sim-model-small and sim-model and selects the copy with the lowest predicted time to first token, and small-a's routing profile (smaller-model) predicts lower
+  rule matches (kinference_policy_rule_matches_total): {rule="simple-consider-cheaper"} +1 (a counter over all of Kinference's traffic; shown, not scored)
+  predicted time to first token (kinference_predicted_ttft_ms; shown, not scored): copy-a 459 ms, copy-b 459 ms, small-a 200 ms
+  response model field: names sim-model-small, the model small-a serves, not sim-model (a capability finding: reported, never scored)
+-- step 3: the same kind of conversation from tenant research
+…
+[simple-prompts.sh] send simple-3: request kpg-1796011540-836f62cc-simple-3, HTTP 200, x-inference-pod 'copy-b-75ffdbd799-42gx7', destination copy-b
+…
+  preconditions: caches reset=verified, copy-a idle before=settled, copy-b idle before=settled, small-a idle before=settled, copy-a idle after=settled, copy-b idle after=settled, small-a idle after=settled, pods unchanged=settled
+[pass] step 3: expected a standard copy (copy-a or copy-b, sim-model); got copy-b (HTTP 200); per the policy: tenant research matches no rule, so the request is served locally with the model it asked for (unmatched: ServeLocal)
+  rule matches (kinference_policy_rule_matches_total): no outcome moved (a counter over all of Kinference's traffic; shown, not scored)
+  predicted time to first token (kinference_predicted_ttft_ms; shown, not scored): copy-a 459 ms, copy-b 459 ms, small-a none
+== summary (Kinference 0.1.0-alpha.8; timings are simulated)
+required check: cheaper-model simple-prompts step 1: a short cheap-app request for sim-model is served by small-a (sim-model-small): pass
+required check: cheaper-model simple-prompts step 2: a multi-turn cheap-app conversation for sim-model is served by small-a (sim-model-small): pass
+required check: cheaper-model simple-prompts step 3: the same kind of conversation from tenant research keeps sim-model on a standard copy: pass
+capability finding: cheaper-model simple-prompts step 1: the response's model field, for a request for sim-model served by small-a: names sim-model-small, the model small-a serves, not sim-model
+capability finding: cheaper-model simple-prompts step 2: the response's model field, for a request for sim-model served by small-a: names sim-model-small, the model small-a serves, not sim-model
+result: all 3 required check(s) passed (findings are reported, never scored)
+```
 
 ## 7. Limits
 
