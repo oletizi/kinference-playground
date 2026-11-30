@@ -1,9 +1,8 @@
 # Kinference's view of the model servers: one worker set per simulator copy
 # (Local destinations) and the pool that routes among the two copies and the
 # provider stand-in. The HTTPRoute in gateway.yaml.tmpl sends requests to
-# this pool. The simulators publish 16-token cache blocks (--block-size=16);
-# this release's InferenceWorkerSet has no block size field, and Kinference
-# learns the size from the events.
+# this pool. The simulators publish 16-token cache blocks (--block-size=16),
+# and Kinference learns the size from the events.
 ---
 apiVersion: kinference.buoyant.io/v1alpha1
 kind: InferenceWorkerSet

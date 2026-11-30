@@ -21,7 +21,7 @@ performance figure.
 | [provider-burst](demos/provider-burst/) | Requests are served on your own model copies and burst to an outside provider only when every copy is busy, while a tenant that must stay on the cluster fails closed. |
 | [model-aliases](demos/model-aliases/) | Clients ask for a stable name such as “chat”, and with no policy attached Kinference serves it from a worker set that declares that name. |
 | [batch-headroom](demos/batch-headroom/) | Batch work goes only to a model copy with room to spare and is refused when no copy has room, while interactive requests are still served. |
-| [cheaper-model](demos/cheaper-model/) | Small requests go to a smaller model, and a latency budget picks a model by predicted speed; that the smaller model costs less is only assumed. The latency-budget scenario is held back: its refusal step cannot yet confirm that the request was never served, because the model servers’ logs rotate. |
+| [cheaper-model](demos/cheaper-model/) | A request goes to a smaller model when it fits within that model’s limits; that the smaller model costs less is only assumed. |
 
 ## Running a demo
 

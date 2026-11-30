@@ -237,7 +237,6 @@ result: all 3 required check(s) passed (findings are reported, never scored)
 
 - Batch work is marked by the `x-tenant` header, which the client sets. A client that
   sends another tenant is not treated as batch work.
-- QoS is cluster-wide in alpha.8 (the chart's `extension.qos` value), not per request, so the demo marks batch work by tenant.
 - "Room to spare" is the queue reading only: a copy with more than two queued prompts is
   excluded. The policy does not exclude on Kinference's KV-cache reading. On these
   simulators, in a recorded run, that reading moved only from 0 to about 0.005 (a

@@ -320,16 +320,15 @@ line_of() { grep -n -e "$1" "$STUB_CALL_LOG" | head -n 1 | cut -d: -f1; }
   assert_eq '["queuedPrompts"]' "$(jq -c '[.rules[].route.exclude[]?.drop | keys[] | select(. != "backend")]' "$BH_FIXTURE")"
 }
 
-@test "README states QoS is cluster-wide in alpha.8" {
-  local limits n
+@test "README says batch work is marked by tenant, with no claim about Kinference's QoS" {
+  local limits
   limits="$(awk '/^## / { on = ($0 ~ /[Ll]imits/) } on' "$README")"
   [ -n "$limits" ] || { echo "the batch-headroom README has no limits section" >&2; return 1; }
-  # Sentences end at a period followed by a space ("alpha.8" and
-  # "extension.qos" do not end one).
-  n="$(printf '%s\n' "$limits" | tr '\n' ' ' | awk '{ gsub(/\. /, ".\n"); print }' | grep -ci 'qos')" || return 1
-  assert_eq 1 "$n" || return 1
-  printf '%s\n' "$limits" | tr '\n' ' ' | grep -qF "QoS is cluster-wide in alpha.8 (the chart's \`extension.qos\` value), not per request, so the demo marks batch work by tenant." ||
-    { echo "the limits section does not state that QoS is cluster-wide in alpha.8" >&2; return 1; }
+  printf '%s\n' "$limits" | tr '\n' ' ' | grep -qF 'Batch work is marked by the `x-tenant` header, which the client sets.' ||
+    { echo "the limits section does not say batch work is marked by tenant" >&2; return 1; }
+  if printf '%s\n' "$limits" | grep -qiE 'cluster-wide|extension\.qos'; then
+    echo "the limits section still explains how Kinference's QoS is configured" >&2; return 1
+  fi
 }
 
 @test "the batch-headroom README names every recipe, is a teaching demo and says timings are simulated" {

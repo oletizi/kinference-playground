@@ -90,7 +90,7 @@ const demos: Demo[] = [
 	{
 		title: 'A smaller model for small requests',
 		blurb:
-			'Small requests go to a smaller model, and a latency budget picks a model by predicted speed; that the smaller model costs less is only assumed. The latency-budget scenario is held back: its refusal step cannot yet confirm that the request was never served, because the model servers’ logs rotate.',
+			'A request goes to a smaller model when it fits within that model’s limits; that the smaller model costs less is only assumed.',
 		links: [
 			{ label: 'Overview', href: '/demos/cheaper-model/overview/' },
 			{ label: 'Walkthrough', href: '/demos/cheaper-model/walkthrough/' },

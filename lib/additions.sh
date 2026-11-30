@@ -39,8 +39,8 @@
 # counts only when it is True and its observedGeneration equals the object's
 # metadata.generation, read after the change: the pool's ResolvedRefs is
 # already True before a patch, so a True from the generation before says
-# nothing about the new destinations (Kinference alpha.8 states
-# observedGeneration on each condition of the pool and the worker sets).
+# nothing about the new destinations. The wait reads observedGeneration from
+# each condition of the pool and the worker sets.
 #
 # For the base install (lib/install.sh):
 #   _add_base_pool_check <ctx>   die naming any live pool destination that is
