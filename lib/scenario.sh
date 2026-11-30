@@ -16,7 +16,9 @@
 #   gw_close           stop every forward and held request (scn_cleanup)
 #   send <id> <tenant> <prompt-file> [model]
 #                      one request through the gateway, for <model> (default
-#                      MODEL_NAME); prints one JSON line {id, request_id,
+#                      MODEL_NAME); a <prompt-file> named *.messages.json
+#                      is a JSON array of {role, content} turns, sent as
+#                      the request's messages. Prints one JSON line {id, request_id,
 #                      status, destination, rule, pod, model, models, text}:
 #                      model is the one asked for, models the distinct model
 #                      fields of the response's chunks (a 200's; [] if none),
@@ -275,6 +277,17 @@ _scn_chat_json() {
     die "cannot build a request body"
 }
 
+# _scn_chat_turns_json <messages-file> <max_tokens> <stream> <model>: a chat
+# request body whose messages are the file's turns, a JSON array of
+# {role, content}.
+_scn_chat_turns_json() {
+  jq -e 'type == "array" and length > 0 and all(.[]; (.role | type) == "string" and (.content | type) == "string")' \
+    "$1" > /dev/null 2>&1 || die "prompt file $1 is not a JSON array of {role, content} turns"
+  jq -c --arg m "$4" --argjson t "$2" --argjson s "$3" \
+    '{model: $m, messages: [.[] | {role, content}], max_tokens: $t, stream: $s}' "$1" ||
+    die "cannot build a request body from $1"
+}
+
 # _scn_request_id <label>: a fresh x-request-id ending in <label>.
 _scn_request_id() {
   local r now
@@ -331,7 +344,11 @@ send() {
   if [ -z "$model" ]; then model="$(_scn_model)" || exit 1; fi
   port="$(_scn_port gateway)" || exit 1
   prompt="$(_scn_prompt "$file")" || exit 1
-  body="$(_scn_chat_json "$prompt" "$SCN_SEND_MAX_TOKENS" true "$model")" || exit 1
+  if [[ "$file" == *.messages.json ]]; then
+    body="$(_scn_chat_turns_json "$file" "$SCN_SEND_MAX_TOKENS" true "$model")" || exit 1
+  else
+    body="$(_scn_chat_json "$prompt" "$SCN_SEND_MAX_TOKENS" true "$model")" || exit 1
+  fi
   rid="$(_scn_request_id "$id")" || exit 1
   out="$_SCN_TMP/send-$rid"
   code="$(curl -sS -o "$out.body" -D "$out.headers" -w '%{http_code}' --max-time "$SCN_REQUEST_MAX_SECONDS" \
